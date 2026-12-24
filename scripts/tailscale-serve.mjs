@@ -1,30 +1,28 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadEnv } from "dotenv";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 
-loadEnv({ path: path.join(repoRoot, ".env"), quiet: true });
+const envFile = path.join(repoRoot, ".env");
+if (fs.existsSync(envFile)) {
+  process.loadEnvFile(envFile);
+}
 
 const appPort = process.env.APP_PORT ?? "9965";
 const localTarget = process.env.LOCAL_TARGET ?? `http://127.0.0.1:${appPort}`;
 const servePort = process.env.TAILSCALE_SERVE_PORT ?? "80";
-
-ensureCommand("tailscale", ["status", "--json"], "tailscale is required");
 
 const statusResult = spawnSync("tailscale", ["status", "--json"], {
   encoding: "utf8",
   stdio: ["ignore", "pipe", "inherit"],
 });
 
-if (statusResult.error) {
-  throw statusResult.error;
-}
-
-if (statusResult.status !== 0) {
-  process.exit(statusResult.status ?? 1);
+if (statusResult.error || statusResult.status !== 0) {
+  console.error("tailscale is required");
+  process.exit(1);
 }
 
 const status = JSON.parse(statusResult.stdout);
@@ -90,22 +88,4 @@ if (serveStatusResult.status !== 0) {
 
 function formatHttpUrl(host, port) {
   return port === "80" ? `http://${host}` : `http://${host}:${port}`;
-}
-
-function ensureCommand(command, args, message) {
-  const result = spawnSync(command, args, { stdio: "ignore" });
-
-  if (result.error && result.error.code === "ENOENT") {
-    console.error(message);
-    process.exit(1);
-  }
-
-  if (result.error) {
-    throw result.error;
-  }
-
-  if (result.status !== 0) {
-    console.error(message);
-    process.exit(result.status ?? 1);
-  }
 }
