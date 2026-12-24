@@ -89,60 +89,54 @@ export default function HistoryPage() {
 
       {!loading && !error && tournaments.length > 0 && (
         <div className="w-full max-w-3xl flex flex-col gap-3">
-          {tournaments
-            .sort(
-              (a, b) =>
-                new Date(b.tournament.createdAt).getTime() -
-                new Date(a.tournament.createdAt).getTime()
-            )
-            .map((tv) => {
-              const t = tv.tournament;
-              return (
-                <Link key={t.id} href={`/tournament/${t.id}`} className="history-card group">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex flex-col gap-1 min-w-0">
-                      <h2
-                        className="font-serif text-base font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
-                        style={{ color: "var(--text-1)" }}
-                      >
-                        {t.prompt}
-                      </h2>
-                      <div
-                        className="flex items-center gap-2 text-xs flex-wrap mt-0.5"
-                        style={{ color: "var(--text-3)", fontFamily: "var(--font-sans)" }}
-                      >
-                        {t.genreHint && (
-                          <>
-                            <span>{t.genreHint}</span>
-                            <span style={{ color: "var(--border)" }}>·</span>
-                          </>
-                        )}
-                        <span>{t.minWords}–{t.maxWords} words</span>
-                        <span style={{ color: "var(--border)" }}>·</span>
-                        <span>{tv.models.length} models</span>
-                      </div>
-                    </div>
-                    <span
-                      className="text-xs font-medium shrink-0 mt-0.5"
-                      style={{
-                        color: STATUS_COLOR[t.status],
-                        fontFamily: "var(--font-sans)",
-                      }}
+          {tournaments.map((tv) => {
+            const t = tv.tournament;
+            return (
+              <Link key={t.id} href={`/tournament/${t.id}`} className="history-card group">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <h2
+                      className="font-serif text-base font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors"
+                      style={{ color: "var(--text-1)" }}
                     >
-                      {STATUS_LABELS[t.status]}
-                    </span>
+                      {t.prompt}
+                    </h2>
+                    <div
+                      className="flex items-center gap-2 text-xs flex-wrap mt-0.5"
+                      style={{ color: "var(--text-3)", fontFamily: "var(--font-sans)" }}
+                    >
+                      {t.genreHint && (
+                        <>
+                          <span>{t.genreHint}</span>
+                          <span style={{ color: "var(--border)" }}>·</span>
+                        </>
+                      )}
+                      <span>{t.minWords}–{t.maxWords} words</span>
+                      <span style={{ color: "var(--border)" }}>·</span>
+                      <span>{tv.models.length} models</span>
+                    </div>
                   </div>
-                  <p
-                    className="text-xs mt-2"
-                    style={{ color: "var(--text-3)", fontFamily: "var(--font-sans)", opacity: 0.7 }}
+                  <span
+                    className="text-xs font-medium shrink-0 mt-0.5"
+                    style={{
+                      color: STATUS_COLOR[t.status],
+                      fontFamily: "var(--font-sans)",
+                    }}
                   >
-                    {new Date(t.createdAt).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                    {STATUS_LABELS[t.status]}
+                  </span>
+                </div>
+                <p
+                  className="text-xs mt-2"
+                  style={{ color: "var(--text-3)", fontFamily: "var(--font-sans)", opacity: 0.7 }}
+                >
+                  {new Date(t.createdAt).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                })}
                   </p>
                 </Link>
               );

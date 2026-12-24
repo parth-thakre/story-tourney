@@ -5,30 +5,18 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SetupForm from "@/components/setup/SetupForm";
 import { createTournament } from "@/lib/api";
-import type { ModelKey } from "@/types";
+import type { CreateTournamentRequest } from "@/types";
 
 export default function SetupPage() {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(data: {
-    prompt: string;
-    genreHint: string;
-    minWords: number;
-    maxWords: number;
-    selectedModels: ModelKey[];
-  }) {
+  async function handleSubmit(data: CreateTournamentRequest) {
     setIsLoading(true);
     setError(null);
     try {
-      const view = await createTournament({
-        prompt: data.prompt,
-        genreHint: data.genreHint || null,
-        minWords: data.minWords,
-        maxWords: data.maxWords,
-        selectedModels: data.selectedModels,
-      });
+      const view = await createTournament(data);
       router.push(`/tournament/${view.tournament.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start tournament");

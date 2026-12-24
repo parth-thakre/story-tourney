@@ -11,8 +11,6 @@ export type TournamentStatus =
 
 export type PhaseName = "generation" | "review" | "revision" | "ranking";
 
-export type ProviderCallStatus = "pending" | "succeeded" | "failed";
-
 export interface Tournament {
   id: string;
   prompt: string;
@@ -85,7 +83,7 @@ export interface ProviderCall {
   tournamentId: string;
   phase: PhaseName;
   modelKey: ModelKey;
-  status: ProviderCallStatus;
+  status: "succeeded" | "failed";
   attempt: number;
   requestJson: string;
   responseJson: string | null;
@@ -127,11 +125,6 @@ export interface OpenRouterCatalogModel {
   providerModelId: string;
   providerOrder: string[];
   family: string | null;
-  contextLength: number | null;
-  inputCost: number | null;
-  outputCost: number | null;
-  releaseDate: string | null;
-  lastUpdated: string | null;
 }
 
 export interface SettingsState {
@@ -141,28 +134,10 @@ export interface SettingsState {
 
 export interface CreateTournamentRequest {
   prompt: string;
-  genreHint?: string | null;
+  genreHint: string | null;
   minWords: number;
   maxWords: number;
   selectedModels: ModelKey[];
 }
 
-export const PHASE_CONFIG = [
-  { key: "generation" as const, label: "Generate", number: 1 },
-  { key: "review" as const, label: "Blind Review", number: 2 },
-  { key: "revision" as const, label: "Revise", number: 3 },
-  { key: "ranking" as const, label: "Final Rank", number: 4 },
-  { key: "reveal" as const, label: "Reveal", number: 5 },
-];
-
-export type DisplayPhase = "generation" | "review" | "revision" | "ranking" | "reveal";
-
-export const STATUS_TO_PHASE: Record<TournamentStatus, DisplayPhase | "idle" | "failed"> = {
-  created: "idle",
-  generating: "generation",
-  reviewing: "review",
-  revising: "revision",
-  ranking: "ranking",
-  completed: "reveal",
-  failed: "failed",
-};
+export type DisplayPhase = PhaseName | "reveal";

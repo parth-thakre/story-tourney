@@ -20,11 +20,6 @@ async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
-export async function getModels(): Promise<ModelRegistryEntry[]> {
-  const data = await fetchJSON<{ models: ModelRegistryEntry[] }>("/models");
-  return data.models;
-}
-
 export function getSettings(): Promise<SettingsState> {
   return fetchJSON<SettingsState>("/settings");
 }
@@ -77,15 +72,6 @@ export async function retryTournament(id: string): Promise<TournamentView> {
   return fetchJSON<TournamentView>(`/tournaments/${id}/retry`, { method: "POST" });
 }
 
-export async function exportTournament(id: string, format: "md" | "txt" = "md"): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/tournaments/${id}/export?format=${format}`);
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Export failed: ${body}`);
-  }
-  return res.blob();
-}
-
-export function getTournamentExportUrl(id: string, format: "md" | "txt" = "md"): string {
+export function getTournamentExportUrl(id: string, format: "md" | "txt"): string {
   return `${API_BASE}/tournaments/${id}/export?format=${format}`;
 }

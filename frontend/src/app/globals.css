@@ -44,8 +44,6 @@
 }
 
 @theme inline {
-  --color-background: var(--bg);
-  --color-foreground: var(--text-1);
   --font-sans: var(--font-sans);
   --font-serif: var(--font-serif);
 }
@@ -245,7 +243,6 @@ body {
   border-radius: var(--r-xl);
   padding: 1.5rem;
   display: flex;
-  flex-col: column;
   gap: 1.25rem;
 }
 
