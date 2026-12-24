@@ -40,7 +40,7 @@ type StoryVersionRow = {
   id: string;
   tournament_id: string;
   model_key: ModelKey;
-  round: "original" | "revised";
+  round: StoryVersion["round"];
   title: string;
   body: string;
   word_count: number;
@@ -81,7 +81,7 @@ type ProviderCallRow = {
   tournament_id: string;
   phase: PhaseName;
   model_key: ModelKey;
-  status: "pending" | "succeeded" | "failed";
+  status: "succeeded" | "failed";
   attempt: number;
   request_json: string;
   response_json: string | null;
@@ -98,11 +98,6 @@ type TournamentResultRow = {
   borda_points: number;
   first_place_votes: number;
 };
-
-const tournamentSelect = `
-  SELECT id, prompt, genre_hint, min_words, max_words, status, created_at, completed_at
-  FROM tournaments
-`;
 
 function mapTournament(row: TournamentRow): Tournament {
   return {
@@ -200,13 +195,13 @@ function mapTournamentResult(row: TournamentResultRow): TournamentResult {
   };
 }
 
-export class TournamentRepository {
+class TournamentRepository {
   createTournament(input: {
     prompt: string;
     genreHint: string | null;
     minWords: number;
     maxWords: number;
-    selectedModels: Array<{ modelKey: ModelKey; providerModelId: string; displayName: string }>;
+    selectedModels: Array<Pick<TournamentModel, "modelKey" | "providerModelId" | "displayName">>;
   }) {
     const tournamentId = randomUUID();
     const createdAt = nowIso();
@@ -225,30 +220,25 @@ export class TournamentRepository {
     });
 
     transaction();
-    return this.getTournamentOrThrow(tournamentId);
+    return tournamentId;
   }
 
   listTournaments() {
-    const rows = db.prepare(`${tournamentSelect} ORDER BY created_at DESC`).all() as TournamentRow[];
-    return rows.map((row) => this.buildTournamentViewFromRow(row));
-  }
-
-  getTournament(tournamentId: string) {
-    const row = db.prepare(`${tournamentSelect} WHERE id = ?`).get(tournamentId) as TournamentRow | undefined;
-    return row ? mapTournament(row) : undefined;
+    const rows = db.prepare("SELECT * FROM tournaments ORDER BY created_at DESC").all() as TournamentRow[];
+    return rows.map((row) => this.buildView(mapTournament(row)));
   }
 
   getTournamentOrThrow(tournamentId: string) {
-    const tournament = this.getTournament(tournamentId);
-    if (!tournament) {
+    const row = db.prepare("SELECT * FROM tournaments WHERE id = ?").get(tournamentId) as TournamentRow | undefined;
+    if (!row) {
       throw new Error(`Tournament not found: ${tournamentId}`);
     }
-    return tournament;
+    return mapTournament(row);
   }
 
   getTournamentModels(tournamentId: string) {
     const rows = db
-      .prepare("SELECT id, tournament_id, model_key, provider_model_id, display_name FROM tournament_models WHERE tournament_id = ? ORDER BY rowid ASC")
+      .prepare("SELECT * FROM tournament_models WHERE tournament_id = ? ORDER BY rowid ASC")
       .all(tournamentId) as TournamentModelRow[];
     return rows.map(mapTournamentModel);
   }
@@ -257,109 +247,48 @@ export class TournamentRepository {
     db.prepare("UPDATE tournaments SET status = ?, completed_at = ? WHERE id = ?").run(status, completedAt, tournamentId);
   }
 
-  insertProviderCall(input: {
-    tournamentId: string;
-    phase: PhaseName;
-    modelKey: ModelKey;
-    requestJson: string;
-    responseJson: string | null;
-    contextJson: string;
-    status: "pending" | "succeeded" | "failed";
-    attempt: number;
-    error: string | null;
-    completedAt: string | null;
-  }) {
-    const id = randomUUID();
-    const createdAt = nowIso();
+  insertProviderCall(input: Omit<ProviderCall, "id" | "createdAt">) {
+    const call: ProviderCall = { ...input, id: randomUUID(), createdAt: nowIso() };
     db.prepare(
       `INSERT INTO provider_calls
        (id, tournament_id, phase, model_key, status, attempt, request_json, response_json, context_json, error, created_at, completed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      id,
-      input.tournamentId,
-      input.phase,
-      input.modelKey,
-      input.status,
-      input.attempt,
-      input.requestJson,
-      input.responseJson,
-      input.contextJson,
-      input.error,
-      createdAt,
-      input.completedAt
+      call.id,
+      call.tournamentId,
+      call.phase,
+      call.modelKey,
+      call.status,
+      call.attempt,
+      call.requestJson,
+      call.responseJson,
+      call.contextJson,
+      call.error,
+      call.createdAt,
+      call.completedAt
     );
-
-    archiveProviderCall({
-      id,
-      tournamentId: input.tournamentId,
-      phase: input.phase,
-      modelKey: input.modelKey,
-      status: input.status,
-      attempt: input.attempt,
-      requestJson: input.requestJson,
-      responseJson: input.responseJson,
-      contextJson: input.contextJson,
-      error: input.error,
-      createdAt,
-      completedAt: input.completedAt,
-    });
+    archiveProviderCall(call);
   }
 
   getProviderCalls(tournamentId: string) {
     const rows = db
-      .prepare(
-        "SELECT id, tournament_id, phase, model_key, status, attempt, request_json, response_json, context_json, error, created_at, completed_at FROM provider_calls WHERE tournament_id = ? ORDER BY created_at ASC"
-      )
+      .prepare("SELECT * FROM provider_calls WHERE tournament_id = ? ORDER BY created_at ASC")
       .all(tournamentId) as ProviderCallRow[];
     return rows.map(mapProviderCall);
   }
 
-  getProviderCallCount(tournamentId: string, phase: PhaseName, modelKey: ModelKey, status: "succeeded" | "failed") {
-    const row = db
-      .prepare("SELECT COUNT(*) as count FROM provider_calls WHERE tournament_id = ? AND phase = ? AND model_key = ? AND status = ?")
-      .get(tournamentId, phase, modelKey, status) as { count: number };
-    return row.count;
-  }
+  getCompletedModelKeysForPhase(tournamentId: string, phase: PhaseName): ModelKey[] {
+    if (phase === "generation" || phase === "revision") {
+      return this.getStoryVersionsByRound(tournamentId, phase === "generation" ? "original" : "revised").map(
+        (story) => story.modelKey
+      );
+    }
 
-  getSuccessfulModelKeys(tournamentId: string, phase: PhaseName) {
+    // A reviewer covers every story but its own; a judge ranks all of them.
+    const modelCount = this.getTournamentModels(tournamentId).length;
+    const [table, expectedCount] = phase === "review" ? ["reviews", modelCount - 1] : ["final_rankings", modelCount];
     const rows = db
-      .prepare("SELECT DISTINCT model_key FROM provider_calls WHERE tournament_id = ? AND phase = ? AND status = 'succeeded'")
-      .all(tournamentId, phase) as Array<{ model_key: ModelKey }>;
-    return rows.map((row) => row.model_key);
-  }
-
-  getCompletedModelKeysForPhase(tournamentId: string, phase: PhaseName) {
-    const modelKeys = this.getTournamentModels(tournamentId).map((model) => model.modelKey);
-    if (phase === "generation") {
-      const rows = db
-        .prepare("SELECT DISTINCT model_key FROM story_versions WHERE tournament_id = ? AND round = 'original'")
-        .all(tournamentId) as Array<{ model_key: ModelKey }>;
-      return rows.map((row) => row.model_key);
-    }
-
-    if (phase === "revision") {
-      const rows = db
-        .prepare("SELECT DISTINCT model_key FROM story_versions WHERE tournament_id = ? AND round = 'revised'")
-        .all(tournamentId) as Array<{ model_key: ModelKey }>;
-      return rows.map((row) => row.model_key);
-    }
-
-    if (phase === "review") {
-      const expectedCount = Math.max(modelKeys.length - 1, 0);
-      const rows = db
-        .prepare(
-          "SELECT reviewer_model_key FROM reviews WHERE tournament_id = ? GROUP BY reviewer_model_key HAVING COUNT(*) >= ?"
-        )
-        .all(tournamentId, expectedCount) as Array<{ reviewer_model_key: ModelKey }>;
-      return rows.map((row) => row.reviewer_model_key);
-    }
-
-    const expectedCount = modelKeys.length;
-    const rows = db
-      .prepare(
-        "SELECT reviewer_model_key FROM final_rankings WHERE tournament_id = ? GROUP BY reviewer_model_key HAVING COUNT(*) >= ?"
-      )
+      .prepare(`SELECT reviewer_model_key FROM ${table} WHERE tournament_id = ? GROUP BY reviewer_model_key HAVING COUNT(*) >= ?`)
       .all(tournamentId, expectedCount) as Array<{ reviewer_model_key: ModelKey }>;
     return rows.map((row) => row.reviewer_model_key);
   }
@@ -373,15 +302,7 @@ export class TournamentRepository {
     return row.attempt ?? 0;
   }
 
-  insertStoryVersion(input: {
-    tournamentId: string;
-    modelKey: ModelKey;
-    round: "original" | "revised";
-    title: string;
-    body: string;
-    wordCount: number;
-    changeSummary: string | null;
-  }) {
+  insertStoryVersion(input: Omit<StoryVersion, "id" | "createdAt">) {
     db.prepare(
       `INSERT INTO story_versions
        (id, tournament_id, model_key, round, title, body, word_count, change_summary, created_at)
@@ -401,46 +322,26 @@ export class TournamentRepository {
 
   getStoryVersions(tournamentId: string) {
     const rows = db
-      .prepare(
-        "SELECT id, tournament_id, model_key, round, title, body, word_count, change_summary, created_at FROM story_versions WHERE tournament_id = ? ORDER BY created_at ASC"
-      )
+      .prepare("SELECT * FROM story_versions WHERE tournament_id = ? ORDER BY created_at ASC")
       .all(tournamentId) as StoryVersionRow[];
     return rows.map(mapStoryVersion);
   }
 
-  getStoryVersionByModelRound(tournamentId: string, modelKey: ModelKey, round: "original" | "revised") {
+  getStoryVersionByModelRound(tournamentId: string, modelKey: ModelKey, round: StoryVersion["round"]) {
     const row = db
-      .prepare(
-        "SELECT id, tournament_id, model_key, round, title, body, word_count, change_summary, created_at FROM story_versions WHERE tournament_id = ? AND model_key = ? AND round = ?"
-      )
+      .prepare("SELECT * FROM story_versions WHERE tournament_id = ? AND model_key = ? AND round = ?")
       .get(tournamentId, modelKey, round) as StoryVersionRow | undefined;
     return row ? mapStoryVersion(row) : undefined;
   }
 
-  getStoryVersionsByRound(tournamentId: string, round: "original" | "revised") {
+  getStoryVersionsByRound(tournamentId: string, round: StoryVersion["round"]) {
     const rows = db
-      .prepare(
-        "SELECT id, tournament_id, model_key, round, title, body, word_count, change_summary, created_at FROM story_versions WHERE tournament_id = ? AND round = ? ORDER BY created_at ASC"
-      )
+      .prepare("SELECT * FROM story_versions WHERE tournament_id = ? AND round = ? ORDER BY created_at ASC")
       .all(tournamentId, round) as StoryVersionRow[];
     return rows.map(mapStoryVersion);
   }
 
-  insertReview(input: {
-    tournamentId: string;
-    reviewerModelKey: ModelKey;
-    targetStoryVersionId: string;
-    anonymizedLabel: string;
-    promptFit: number;
-    originality: number;
-    coherence: number;
-    prose: number;
-    emotionalImpact: number;
-    strengths: string[];
-    weaknesses: string[];
-    revisionSuggestion: string;
-    overallComment: string;
-  }) {
+  insertReview(input: Omit<Review, "id" | "createdAt">) {
     db.prepare(
       `INSERT INTO reviews
        (id, tournament_id, reviewer_model_key, target_story_version_id, anonymized_label, prompt_fit, originality, coherence, prose, emotional_impact, strengths_json, weaknesses_json, revision_suggestion, overall_comment, created_at)
@@ -466,29 +367,19 @@ export class TournamentRepository {
 
   getReviews(tournamentId: string) {
     const rows = db
-      .prepare(
-        "SELECT id, tournament_id, reviewer_model_key, target_story_version_id, anonymized_label, prompt_fit, originality, coherence, prose, emotional_impact, strengths_json, weaknesses_json, revision_suggestion, overall_comment, created_at FROM reviews WHERE tournament_id = ? ORDER BY created_at ASC"
-      )
+      .prepare("SELECT * FROM reviews WHERE tournament_id = ? ORDER BY created_at ASC")
       .all(tournamentId) as ReviewRow[];
     return rows.map(mapReview);
   }
 
   getReviewsForStoryVersion(tournamentId: string, targetStoryVersionId: string) {
     const rows = db
-      .prepare(
-        "SELECT id, tournament_id, reviewer_model_key, target_story_version_id, anonymized_label, prompt_fit, originality, coherence, prose, emotional_impact, strengths_json, weaknesses_json, revision_suggestion, overall_comment, created_at FROM reviews WHERE tournament_id = ? AND target_story_version_id = ? ORDER BY created_at ASC"
-      )
+      .prepare("SELECT * FROM reviews WHERE tournament_id = ? AND target_story_version_id = ? ORDER BY created_at ASC")
       .all(tournamentId, targetStoryVersionId) as ReviewRow[];
     return rows.map(mapReview);
   }
 
-  insertFinalRanking(input: {
-    tournamentId: string;
-    reviewerModelKey: ModelKey;
-    rankedStoryVersionId: string;
-    rank: number;
-    justification: string;
-  }) {
+  insertFinalRanking(input: Omit<FinalRanking, "id" | "createdAt">) {
     db.prepare(
       `INSERT INTO final_rankings
        (id, tournament_id, reviewer_model_key, ranked_story_version_id, rank, justification, created_at)
@@ -506,9 +397,7 @@ export class TournamentRepository {
 
   getFinalRankings(tournamentId: string) {
     const rows = db
-      .prepare(
-        "SELECT id, tournament_id, reviewer_model_key, ranked_story_version_id, rank, justification, created_at FROM final_rankings WHERE tournament_id = ? ORDER BY created_at ASC"
-      )
+      .prepare("SELECT * FROM final_rankings WHERE tournament_id = ? ORDER BY created_at ASC")
       .all(tournamentId) as FinalRankingRow[];
     return rows.map(mapFinalRanking);
   }
@@ -532,19 +421,12 @@ export class TournamentRepository {
 
   getResults(tournamentId: string) {
     const rows = db
-      .prepare(
-        "SELECT tournament_id, story_version_id, final_rank, borda_points, first_place_votes FROM tournament_results WHERE tournament_id = ? ORDER BY final_rank ASC, borda_points DESC, first_place_votes DESC"
-      )
+      .prepare("SELECT * FROM tournament_results WHERE tournament_id = ? ORDER BY final_rank ASC, borda_points DESC, first_place_votes DESC")
       .all(tournamentId) as TournamentResultRow[];
     return rows.map(mapTournamentResult);
   }
 
-  getLatestTournamentStatus(tournamentId: string) {
-    const row = db.prepare("SELECT status FROM tournaments WHERE id = ?").get(tournamentId) as { status: TournamentStatus } | undefined;
-    return row?.status ?? null;
-  }
-
-  getPhaseProgress(tournamentId: string, phase: PhaseName, total: number): TournamentProgress {
+  private getPhaseProgress(tournamentId: string, phase: PhaseName, total: number): TournamentProgress {
     const completedKeys = new Set(this.getCompletedModelKeysForPhase(tournamentId, phase));
     const complete = completedKeys.size;
     const failed = db
@@ -555,35 +437,19 @@ export class TournamentRepository {
   }
 
   buildTournamentView(tournamentId: string): TournamentView {
-    const tournament = this.getTournamentOrThrow(tournamentId);
-    return this.buildTournamentViewFromRow({
-      id: tournament.id,
-      prompt: tournament.prompt,
-      genre_hint: tournament.genreHint,
-      min_words: tournament.minWords,
-      max_words: tournament.maxWords,
-      status: tournament.status,
-      created_at: tournament.createdAt,
-      completed_at: tournament.completedAt,
-    });
+    return this.buildView(this.getTournamentOrThrow(tournamentId));
   }
 
-  private buildTournamentViewFromRow(row: TournamentRow): TournamentView {
-    const tournament = mapTournament(row);
+  private buildView(tournament: Tournament): TournamentView {
     const models = this.getTournamentModels(tournament.id);
-    const storyVersions = this.getStoryVersions(tournament.id);
-    const reviews = this.getReviews(tournament.id);
-    const finalRankings = this.getFinalRankings(tournament.id);
-    const results = this.getResults(tournament.id);
-    const providerCalls = this.getProviderCalls(tournament.id);
     return {
       tournament,
       models,
-      storyVersions,
-      reviews,
-      finalRankings,
-      results,
-      providerCalls,
+      storyVersions: this.getStoryVersions(tournament.id),
+      reviews: this.getReviews(tournament.id),
+      finalRankings: this.getFinalRankings(tournament.id),
+      results: this.getResults(tournament.id),
+      providerCalls: this.getProviderCalls(tournament.id),
       progress: {
         generation: this.getPhaseProgress(tournament.id, "generation", models.length),
         review: this.getPhaseProgress(tournament.id, "review", models.length),

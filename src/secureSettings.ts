@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 
@@ -9,23 +8,20 @@ const DATA_DIR = path.join(APP_ROOT, "data");
 const KEY_PATH = path.join(DATA_DIR, ".story-tourney-settings.key");
 const SETTINGS_PATH = path.join(DATA_DIR, "settings.enc.json");
 
+export const storedModelSchema = z.object({
+  modelKey: z.string().trim().min(1),
+  displayName: z.string().trim().min(1),
+  modelId: z.string().trim().min(1).optional(),
+  providerModelId: z.string().trim().min(1),
+  providerOrder: z.array(z.string().trim().min(1)).default([]),
+});
+export type StoredModelDefinition = z.infer<typeof storedModelSchema>;
+
 const settingsSchema = z.object({
   openrouterApiKey: z.string().trim().min(1).nullable().default(null),
-  models: z
-    .array(
-      z.object({
-        modelKey: z.string().trim().min(1),
-        displayName: z.string().trim().min(1),
-        modelId: z.string().trim().min(1).optional(),
-        providerModelId: z.string().trim().min(1),
-        providerOrder: z.array(z.string().trim().min(1)).default([]),
-      })
-    )
-    .default([]),
+  models: z.array(storedModelSchema).default([]),
 });
-
-export type SecureSettings = z.infer<typeof settingsSchema>;
-export type StoredModelDefinition = SecureSettings["models"][number];
+type SecureSettings = z.infer<typeof settingsSchema>;
 
 interface EncryptedPayload {
   version: 1;
@@ -63,12 +59,7 @@ export function updateSecureSettings(updater: (settings: SecureSettings) => Secu
   return next;
 }
 
-export function getOpenRouterApiKey() {
-  return getSecureSettings().openrouterApiKey;
-}
-
 function writeSecureSettings(settings: SecureSettings) {
-  ensureDataDir();
   const key = getOrCreateEncryptionKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
@@ -84,19 +75,12 @@ function writeSecureSettings(settings: SecureSettings) {
 }
 
 function getOrCreateEncryptionKey() {
-  ensureDataDir();
+  fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(KEY_PATH)) {
     return Buffer.from(fs.readFileSync(KEY_PATH, "utf8").trim(), "base64");
   }
 
   const key = crypto.randomBytes(32);
   fs.writeFileSync(KEY_PATH, `${key.toString("base64")}\n`, { mode: 0o600 });
-  if (os.platform() !== "win32") {
-    fs.chmodSync(KEY_PATH, 0o600);
-  }
   return key;
-}
-
-function ensureDataDir() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
 }

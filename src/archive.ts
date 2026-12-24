@@ -4,29 +4,11 @@ import { ProviderCall, TournamentView } from "./types";
 
 const TOURNEYS_DIR = path.resolve(__dirname, "..", "tourneys");
 
-function safeJson(value: string | null) {
-  if (!value) {
-    return null;
-  }
-  try {
-    return JSON.parse(value);
-  } catch {
-    return value;
-  }
-}
-
 function tournamentDir(tournamentId: string) {
   return path.join(TOURNEYS_DIR, tournamentId);
 }
 
-export function ensureTournamentArchive(tournamentId: string) {
-  const directory = tournamentDir(tournamentId);
-  fs.mkdirSync(path.join(directory, "calls"), { recursive: true });
-  fs.mkdirSync(path.join(directory, "snapshots"), { recursive: true });
-}
-
 export function archiveProviderCall(call: ProviderCall) {
-  ensureTournamentArchive(call.tournamentId);
   const callBase = `${call.phase}-${call.modelKey}-attempt-${call.attempt}`;
   const callDir = path.join(tournamentDir(call.tournamentId), "calls", callBase);
   fs.mkdirSync(callDir, { recursive: true });
@@ -54,12 +36,12 @@ export function archiveProviderCall(call: ProviderCall) {
   fs.writeFileSync(path.join(callDir, "context.json"), call.contextJson);
   fs.writeFileSync(
     path.join(callDir, "response.json"),
-    JSON.stringify(safeJson(call.responseJson), null, 2),
+    JSON.stringify(call.responseJson && JSON.parse(call.responseJson), null, 2),
   );
 }
 
 export function archiveTournamentSnapshot(view: TournamentView, label: string) {
-  ensureTournamentArchive(view.tournament.id);
-  const snapshotPath = path.join(tournamentDir(view.tournament.id), "snapshots", `${label}.json`);
-  fs.writeFileSync(snapshotPath, JSON.stringify(view, null, 2));
+  const snapshotsDir = path.join(tournamentDir(view.tournament.id), "snapshots");
+  fs.mkdirSync(snapshotsDir, { recursive: true });
+  fs.writeFileSync(path.join(snapshotsDir, `${label}.json`), JSON.stringify(view, null, 2));
 }

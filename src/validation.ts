@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { storedModelSchema } from "./secureSettings";
 import { PHASES } from "./types";
 
 const uniqueStrings = (values: string[]) => new Set(values).size === values.length;
@@ -37,15 +38,7 @@ export const updateApiKeySchema = z.object({
 
 export const updateModelsSchema = z.object({
   models: z
-    .array(
-      z.object({
-        modelKey: z.string().trim().min(1),
-        displayName: z.string().trim().min(1),
-        modelId: z.string().trim().min(1).optional(),
-        providerModelId: z.string().trim().min(1),
-        providerOrder: z.array(z.string().trim().min(1)).optional(),
-      })
-    )
+    .array(storedModelSchema)
     .min(MIN_TOURNAMENT_MODELS)
     .max(MAX_TOURNAMENT_MODELS)
     .refine((models) => uniqueStrings(models.map((model) => model.modelKey)), { message: "models must be unique" })
@@ -76,7 +69,7 @@ const reviewItemSchema = z.object({
   overall_comment: z.string().min(1),
 });
 
-export const reviewOutputSchema = z.object({
+const reviewOutputSchema = z.object({
   reviews: z.array(reviewItemSchema).min(1).max(MAX_TOURNAMENT_MODELS - 1),
 });
 
@@ -94,12 +87,12 @@ const rankingItemSchema = z.object({
   justification: z.string().min(1),
 });
 
-export const rankingOutputSchema = z.object({
+const rankingOutputSchema = z.object({
   ranking: z.array(rankingItemSchema).min(MIN_TOURNAMENT_MODELS).max(MAX_TOURNAMENT_MODELS),
   winner_callout: z.string().min(1),
 });
 
-export function validateReviewOutputCount(value: unknown, expectedCount: number) {
+export function parseReviewOutput(value: unknown, expectedCount: number) {
   const parsed = reviewOutputSchema.parse(value);
   if (parsed.reviews.length !== expectedCount) {
     throw new Error(`Review output must contain exactly ${expectedCount} review item(s)`);
@@ -107,10 +100,13 @@ export function validateReviewOutputCount(value: unknown, expectedCount: number)
   return parsed;
 }
 
-export function validateRankingOutputCount(value: unknown, expectedCount: number) {
+export function parseRankingOutput(value: unknown, expectedCount: number) {
   const parsed = rankingOutputSchema.parse(value);
   if (parsed.ranking.length !== expectedCount) {
     throw new Error(`Ranking output must contain exactly ${expectedCount} ranking item(s)`);
+  }
+  if (new Set(parsed.ranking.map((item) => item.rank)).size !== expectedCount) {
+    throw new Error("Ranking must use each rank exactly once");
   }
   return parsed;
 }

@@ -1,21 +1,16 @@
 export type ModelKey = string;
 
-export const TOURNAMENT_STATUSES = [
-  "created",
-  "generating",
-  "reviewing",
-  "revising",
-  "ranking",
-  "completed",
-  "failed",
-] as const;
-export type TournamentStatus = (typeof TOURNAMENT_STATUSES)[number];
+export type TournamentStatus =
+  | "created"
+  | "generating"
+  | "reviewing"
+  | "revising"
+  | "ranking"
+  | "completed"
+  | "failed";
 
 export const PHASES = ["generation", "review", "revision", "ranking"] as const;
 export type PhaseName = (typeof PHASES)[number];
-
-export const PROVIDER_CALL_STATUSES = ["pending", "succeeded", "failed"] as const;
-export type ProviderCallStatus = (typeof PROVIDER_CALL_STATUSES)[number];
 
 export interface Tournament {
   id: string;
@@ -89,7 +84,7 @@ export interface ProviderCall {
   tournamentId: string;
   phase: PhaseName;
   modelKey: ModelKey;
-  status: ProviderCallStatus;
+  status: "succeeded" | "failed";
   attempt: number;
   requestJson: string;
   responseJson: string | null;
@@ -120,21 +115,18 @@ export interface TournamentView {
 export interface ModelRegistryEntry {
   modelKey: ModelKey;
   displayName: string;
-  modelId: string;
   provider: "mock" | "openrouter";
   providerModelId: string;
   providerOrder: string[];
   apiKey: string | null;
-  siteUrl: string | null;
-  appName: string | null;
+}
+
+export interface ModelRequest {
+  system: string;
+  prompt: string;
+  temperature: number;
 }
 
 export interface ModelAdapter {
-  modelKey: ModelKey;
-  displayName: string;
-  generateJson<T>(input: {
-    system?: string;
-    prompt: string;
-    temperature?: number;
-  }): Promise<{ parsed: T; rawResponse: unknown; requestBody: unknown }>;
+  generateJson(input: ModelRequest): Promise<{ parsed: unknown; rawResponse: unknown; requestBody: unknown }>;
 }

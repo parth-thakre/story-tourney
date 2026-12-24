@@ -27,40 +27,24 @@ export function shuffleWithSeed<T>(items: readonly T[], seedText: string) {
   return itemsCopy;
 }
 
-export function parseJsonText<T>(value: unknown): T {
-  if (Array.isArray(value)) {
-    if (value.length === 1 && typeof value[0] === "object" && value[0] !== null) {
-      return value[0] as T;
-    }
-    return value as T;
-  }
-  if (typeof value === "object" && value !== null) {
-    return value as T;
-  }
-  if (typeof value !== "string") {
-    throw new Error("Provider returned a non-JSON response");
-  }
-  const strippedThink = value
+export function parseJsonText(text: string): unknown {
+  const trimmed = text
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/^<think>\s*/i, "");
-  const trimmed = strippedThink.trim();
+    .replace(/^<think>\s*/i, "")
+    .trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  const candidate = fenced?.[1]?.trim() ?? trimmed;
+  const candidate = fenced?.[1] ?? trimmed;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   const jsonText = start >= 0 && end > start ? candidate.slice(start, end + 1) : candidate;
   try {
-    const parsed = JSON.parse(jsonText) as unknown;
-    if (Array.isArray(parsed) && parsed.length === 1 && typeof parsed[0] === "object" && parsed[0] !== null) {
-      return parsed[0] as T;
-    }
-    return parsed as T;
-  } catch (error) {
+    return JSON.parse(jsonText);
+  } catch {
     const repaired = jsonText
       .replace(/,\s*([}\]])/g, "$1")
       .replace(/\u0000/g, "")
       .trim();
-    return JSON.parse(repaired) as T;
+    return JSON.parse(repaired);
   }
 }
 

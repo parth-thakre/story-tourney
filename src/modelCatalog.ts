@@ -29,7 +29,7 @@ const modelsDevSchema = z.object({
   }),
 });
 
-export interface OpenRouterCatalogModel extends StoredModelDefinition {
+interface OpenRouterCatalogModel extends StoredModelDefinition {
   family: string | null;
   contextLength: number | null;
   inputCost: number | null;
