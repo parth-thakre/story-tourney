@@ -8,6 +8,7 @@ servers:
 tags:
   - name: Health
   - name: Models
+  - name: Settings
   - name: Tournaments
 paths:
   /health:
@@ -17,6 +18,12 @@ paths:
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: Shutting down
           content:
             application/json:
               schema:
@@ -32,6 +39,69 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ModelsResponse"
+  /api/settings:
+    get:
+      tags: [Settings]
+      summary: Get saved settings
+      responses:
+        "200":
+          description: Current settings. The API key itself is never returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsResponse"
+  /api/settings/openrouter-key:
+    put:
+      tags: [Settings]
+      summary: Save or clear the OpenRouter API key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateApiKeyRequest"
+      responses:
+        "200":
+          description: Key saved or cleared
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdateApiKeyResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+  /api/settings/models:
+    put:
+      tags: [Settings]
+      summary: Save the configured models
+      description: Every `providerModelId` must exist in the OpenRouter catalog.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelsRequest"
+      responses:
+        "200":
+          description: Configured models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelsResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+  /api/model-catalog/openrouter:
+    get:
+      tags: [Models]
+      summary: List OpenRouter models from models.dev
+      responses:
+        "200":
+          description: OpenRouter catalog, cached for 30 minutes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
   /api/tournaments:
     get:
       tags: [Tournaments]
@@ -80,6 +150,7 @@ paths:
     post:
       tags: [Tournaments]
       summary: Retry a tournament run
+      description: Resumes from the first incomplete phase and reruns only the models that have not finished it.
       parameters:
         - $ref: "#/components/parameters/TournamentId"
       requestBody:
@@ -152,7 +223,8 @@ components:
           type: string
     ModelKey:
       type: string
-      enum: [sonnet, gpt, glm5, kimi-k25]
+      minLength: 1
+      description: Key of a configured model. See `GET /api/models`.
     TournamentStatus:
       type: string
       enum: [created, generating, reviewing, revising, ranking, completed, failed]
@@ -161,41 +233,21 @@ components:
       enum: [generation, review, revision, ranking]
     ProviderCallStatus:
       type: string
-      enum: [pending, succeeded, failed]
+      enum: [succeeded, failed]
     ModelRegistryEntry:
       type: object
-      required:
-        - modelKey
-        - displayName
-        - modelId
-        - provider
-        - providerModelId
-        - providerOrder
-        - apiKey
-        - siteUrl
-        - appName
+      required: [modelKey, displayName, provider, providerModelId]
       properties:
         modelKey:
           $ref: "#/components/schemas/ModelKey"
         displayName:
           type: string
-        modelId:
-          type: string
         provider:
           type: string
           enum: [mock, openrouter]
+          description: "`openrouter` once an API key is saved, otherwise `mock`."
         providerModelId:
           type: string
-        providerOrder:
-          type: array
-          items:
-            type: string
-        apiKey:
-          type: [string, "null"]
-        siteUrl:
-          type: [string, "null"]
-        appName:
-          type: [string, "null"]
     ModelsResponse:
       type: object
       required: [models]
@@ -204,6 +256,88 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ModelRegistryEntry"
+    SettingsResponse:
+      type: object
+      required: [hasOpenRouterApiKey, models]
+      properties:
+        hasOpenRouterApiKey:
+          type: boolean
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelRegistryEntry"
+    UpdateApiKeyRequest:
+      type: object
+      required: [apiKey]
+      properties:
+        apiKey:
+          type: [string, "null"]
+          minLength: 1
+          description: "`null` clears the saved key."
+    UpdateApiKeyResponse:
+      type: object
+      required: [hasOpenRouterApiKey]
+      properties:
+        hasOpenRouterApiKey:
+          type: boolean
+    ModelDefinition:
+      type: object
+      required: [modelKey, displayName, providerModelId]
+      properties:
+        modelKey:
+          $ref: "#/components/schemas/ModelKey"
+        displayName:
+          type: string
+          minLength: 1
+        modelId:
+          type: string
+          minLength: 1
+        providerModelId:
+          type: string
+          minLength: 1
+        providerOrder:
+          type: array
+          default: []
+          items:
+            type: string
+            minLength: 1
+    UpdateModelsRequest:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          minItems: 2
+          maxItems: 4
+          description: "`modelKey` and `providerModelId` must each be unique."
+          items:
+            $ref: "#/components/schemas/ModelDefinition"
+    CatalogModel:
+      allOf:
+        - $ref: "#/components/schemas/ModelDefinition"
+        - type: object
+          required: [modelId, providerOrder, family, contextLength, inputCost, outputCost, releaseDate, lastUpdated]
+          properties:
+            family:
+              type: [string, "null"]
+            contextLength:
+              type: [number, "null"]
+            inputCost:
+              type: [number, "null"]
+            outputCost:
+              type: [number, "null"]
+            releaseDate:
+              type: [string, "null"]
+            lastUpdated:
+              type: [string, "null"]
+    CatalogResponse:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/CatalogModel"
     CreateTournamentRequest:
       type: object
       required: [prompt, minWords, maxWords, selectedModels]
@@ -211,22 +345,30 @@ components:
         prompt:
           type: string
           minLength: 1
+          maxLength: 6000
         genreHint:
           type: [string, "null"]
+          minLength: 1
+          maxLength: 120
         minWords:
           type: integer
-          minimum: 1
+          minimum: 100
+          maximum: 5000
+          description: Must not exceed `maxWords`.
         maxWords:
           type: integer
-          minimum: 1
+          minimum: 100
+          maximum: 10000
         selectedModels:
           type: array
-          minItems: 4
+          minItems: 2
           maxItems: 4
+          uniqueItems: true
           items:
             $ref: "#/components/schemas/ModelKey"
     RetryTournamentRequest:
       type: object
+      description: Both fields are validated but currently ignored; a retry always resumes the whole run.
       properties:
         phase:
           type: string

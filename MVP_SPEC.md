@@ -1,5 +1,7 @@
 # Story Tournament MVP
 
+> This is the original v1 plan, kept for context. The app has since diverged from it: tournaments take 2 to 4 configurable models, and the backend is a separate Express service. For current behavior see [`README.md`](./README.md), [`openapi.yaml`](./openapi.yaml) and [`prompts/`](./prompts).
+
 `story_tournament_flow.svg` already captures the right high-level shape. This document turns it into a buildable v1.
 
 ## Goal

@@ -7,14 +7,14 @@ product
 ## Users
 
 Solo developers and AI/LLM enthusiasts running story tournaments locally. They open the tool,
-paste a prompt, hit run, then watch four models compete. They are curious about LLM capability
+paste a prompt, hit run, then watch two to four models compete. They are curious about LLM capability
 differences and drawn to the suspense of the reveal. They use it alone, at a desk, often at
 night. The session is self-contained: one tournament, one sitting.
 
 ## Product Purpose
 
-Story Tournament orchestrates a blind literary competition between four AI models. One shared
-prompt, four stories, blind peer review, revision, final ranking, and a ceremonial reveal of
+Story Tournament orchestrates a blind literary competition between two to four AI models. One shared
+prompt, one story per model, blind peer review, revision, final ranking, and a ceremonial reveal of
 who wrote what. The product exists to make LLM comparison feel like an event rather than a
 benchmark. Success is the moment the winner card unfolds and the author name appears.
 
