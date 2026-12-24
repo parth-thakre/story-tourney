@@ -1,16 +1,13 @@
-import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { loadEnv } from "./load-env.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 const composeFile = path.join(repoRoot, "docker-compose.yml");
-const envFile = path.join(repoRoot, ".env");
 
-if (fs.existsSync(envFile)) {
-  process.loadEnvFile(envFile);
-}
+loadEnv(path.join(repoRoot, ".env"));
 
 const composeCheck = spawnSync("docker", ["compose", "version"], { stdio: "ignore" });
 if (composeCheck.error || composeCheck.status !== 0) {

@@ -1,6 +1,6 @@
 import { ModelKey, PHASES, PhaseName, StoryVersion, Tournament, TournamentResult, TournamentStatus } from "./types";
 import { repository } from "./repository";
-import { archiveTournamentSnapshot } from "./archive";
+import { archiveTournamentSnapshot, ensureTournamentArchive } from "./archive";
 import { createModelAdapter } from "./adapters";
 import {
   GENERATION_PROMPT,
@@ -90,6 +90,8 @@ async function recordModelCall<T>(input: {
     contextJson: JSON.stringify(input.context),
     attempt: repository.getLatestCallAttempt(input.tournamentId, input.phase, input.modelKey) + 1,
   };
+  // Fail on an unwritable archive before paying for a model call.
+  ensureTournamentArchive(input.tournamentId);
   try {
     const response = await adapter.generateJson(request);
     const parsed = input.parse(response.parsed);

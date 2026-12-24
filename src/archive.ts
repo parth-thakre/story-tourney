@@ -8,6 +8,11 @@ function tournamentDir(tournamentId: string) {
   return path.join(TOURNEYS_DIR, tournamentId);
 }
 
+export function ensureTournamentArchive(tournamentId: string) {
+  fs.mkdirSync(path.join(tournamentDir(tournamentId), "calls"), { recursive: true });
+  fs.mkdirSync(path.join(tournamentDir(tournamentId), "snapshots"), { recursive: true });
+}
+
 export function archiveProviderCall(call: ProviderCall) {
   const callBase = `${call.phase}-${call.modelKey}-attempt-${call.attempt}`;
   const callDir = path.join(tournamentDir(call.tournamentId), "calls", callBase);
@@ -41,7 +46,7 @@ export function archiveProviderCall(call: ProviderCall) {
 }
 
 export function archiveTournamentSnapshot(view: TournamentView, label: string) {
-  const snapshotsDir = path.join(tournamentDir(view.tournament.id), "snapshots");
-  fs.mkdirSync(snapshotsDir, { recursive: true });
-  fs.writeFileSync(path.join(snapshotsDir, `${label}.json`), JSON.stringify(view, null, 2));
+  ensureTournamentArchive(view.tournament.id);
+  const snapshotPath = path.join(tournamentDir(view.tournament.id), "snapshots", `${label}.json`);
+  fs.writeFileSync(snapshotPath, JSON.stringify(view, null, 2));
 }

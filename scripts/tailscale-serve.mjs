@@ -1,15 +1,12 @@
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadEnv } from "./load-env.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 
-const envFile = path.join(repoRoot, ".env");
-if (fs.existsSync(envFile)) {
-  process.loadEnvFile(envFile);
-}
+loadEnv(path.join(repoRoot, ".env"));
 
 const appPort = process.env.APP_PORT ?? "9965";
 const localTarget = process.env.LOCAL_TARGET ?? `http://127.0.0.1:${appPort}`;

@@ -204,8 +204,9 @@ function PhaseContent({
   return (
     <div className="flex flex-col gap-1.5 pt-3">
       {data.models.map(({ modelKey, displayName }, i) => {
-        // Provider calls arrive oldest first.
-        const calls = data.providerCalls.filter((c) => c.phase === phaseKey && c.modelKey === modelKey);
+        const calls = data.providerCalls
+          .filter((c) => c.phase === phaseKey && c.modelKey === modelKey)
+          .sort((a, b) => a.attempt - b.attempt);
         const call = calls.at(-1);
         const result = completedDetail(phaseKey, data, modelKey);
         const done = result !== undefined;
