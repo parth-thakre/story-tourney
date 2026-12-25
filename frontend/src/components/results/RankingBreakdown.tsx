@@ -1,13 +1,10 @@
-"use client";
-
-import { type FinalRanking } from "@/types";
+import type { FinalRanking } from "@/types";
+import { placeLabel } from "@/lib/format";
 
 interface RankingBreakdownProps {
   rankings: FinalRanking[];
   modelNames: Record<string, string>;
 }
-
-const RANK_LABELS: Record<number, string> = { 1: "1st", 2: "2nd", 3: "3rd", 4: "4th" };
 
 export default function RankingBreakdown({ rankings, modelNames }: RankingBreakdownProps) {
   const sorted = [...rankings].sort((a, b) => a.rank - b.rank);
@@ -31,7 +28,7 @@ export default function RankingBreakdown({ rankings, modelNames }: RankingBreakd
                 className="font-serif font-bold text-base w-8 shrink-0"
                 style={{ color: "var(--text-1)" }}
               >
-                {RANK_LABELS[ranking.rank] ?? `#${ranking.rank}`}
+                {placeLabel(ranking.rank)}
               </span>
               <span
                 className="text-xs"

@@ -1,7 +1,15 @@
 "use client";
 
-import { PHASE_CONFIG, type TournamentView, type TournamentStatus, type DisplayPhase } from "@/types";
-import PhaseCard from "@/components/live/PhaseCard";
+import type { DisplayPhase, TournamentStatus, TournamentView } from "@/types";
+import PhaseCard, { type PhaseCardStatus } from "@/components/live/PhaseCard";
+
+const PHASES: { key: DisplayPhase; label: string; activeStatus: TournamentStatus }[] = [
+  { key: "generation", label: "Generate", activeStatus: "generating" },
+  { key: "review", label: "Blind Review", activeStatus: "reviewing" },
+  { key: "revision", label: "Revise", activeStatus: "revising" },
+  { key: "ranking", label: "Final Rank", activeStatus: "ranking" },
+  { key: "reveal", label: "Reveal", activeStatus: "completed" },
+];
 
 interface PhasePipelineProps {
   data: TournamentView;
@@ -10,78 +18,35 @@ interface PhasePipelineProps {
   retrying: boolean;
 }
 
-function inferFailedPhase(data: TournamentView): DisplayPhase {
-  const { progress } = data;
-  if (progress.generation.failed > 0 || progress.generation.complete < progress.generation.total) {
-    if (progress.generation.complete === 0 && progress.generation.failed > 0) return "generation";
-  }
-  if (progress.generation.complete < progress.generation.total) return "generation";
-  if (progress.review.complete < progress.review.total) return "review";
-  if (progress.revision.complete < progress.revision.total) return "revision";
-  return "ranking";
-}
-
-function getPhaseStatus(
-  phase: DisplayPhase,
-  data: TournamentView,
-  status: TournamentStatus
-): "pending" | "active" | "completed" | "failed" {
-  if (status === "created") return "pending";
-
-  const phaseOrder: DisplayPhase[] = ["generation", "review", "revision", "ranking", "reveal"];
-  const statusMap: Record<string, DisplayPhase> = {
-    generating: "generation",
-    reviewing: "review",
-    revising: "revision",
-    ranking: "ranking",
-    completed: "reveal",
-  };
-
-  if (status === "failed") {
-    const failedPhase = inferFailedPhase(data);
-    const failedIdx = phaseOrder.indexOf(failedPhase);
-    const phaseIdx = phaseOrder.indexOf(phase);
-    if (phase === failedPhase) return "failed";
-    return phaseIdx < failedIdx ? "completed" : "pending";
-  }
-
-  const currentPhase = statusMap[status];
-  if (!currentPhase) return "pending";
-  const currentIdx = phaseOrder.indexOf(currentPhase);
-  const phaseIdx = phaseOrder.indexOf(phase);
-
-  if (phaseIdx < currentIdx) return "completed";
-  if (phaseIdx === currentIdx) return "active";
-  return "pending";
+/** Index of the running phase, or of the first incomplete one after a failure. -1 before the run starts. */
+function currentPhaseIndex({ progress }: TournamentView, status: TournamentStatus) {
+  if (status !== "failed") return PHASES.findIndex((phase) => phase.activeStatus === status);
+  if (progress.generation.complete < progress.generation.total) return 0;
+  if (progress.review.complete < progress.review.total) return 1;
+  if (progress.revision.complete < progress.revision.total) return 2;
+  return 3;
 }
 
 export default function PhasePipeline({ data, status, onRetry, retrying }: PhasePipelineProps) {
+  const currentIndex = currentPhaseIndex(data, status);
+  const total = data.models.length;
+
   return (
     <div className="w-full max-w-3xl flex flex-col gap-2">
-      {PHASE_CONFIG.map((phase) => {
-        const phaseStatus = phase.key === "reveal"
-          ? (status === "completed" && data.results.length > 0 ? "completed" : status === "completed" ? "active" : "pending")
-          : getPhaseStatus(phase.key, data, status);
+      {PHASES.map(({ key, label }, index) => {
+        let phaseStatus: PhaseCardStatus = "pending";
+        if (index < currentIndex) phaseStatus = "completed";
+        else if (index === currentIndex) phaseStatus = status === "failed" ? "failed" : "active";
 
-        const total = data.models.length;
-        let complete: number;
-        let failed: number;
-
-        if (phase.key === "reveal") {
-          complete = data.results.length > 0 ? total : 0;
-          failed = 0;
-        } else {
-          const p = data.progress[phase.key];
-          complete = p.complete;
-          failed = p.failed;
-        }
+        const { complete, failed } =
+          key === "reveal" ? { complete: data.results.length > 0 ? total : 0, failed: 0 } : data.progress[key];
 
         return (
           <PhaseCard
-            key={phase.key}
-            number={phase.number}
-            label={phase.label}
-            phaseKey={phase.key}
+            key={key}
+            number={index + 1}
+            label={label}
+            phaseKey={key}
             status={phaseStatus}
             progress={{ complete, total, failed }}
             data={data}

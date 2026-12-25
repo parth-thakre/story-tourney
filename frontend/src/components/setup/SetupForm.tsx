@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { type ModelKey, type ModelRegistryEntry, type OpenRouterCatalogModel } from "@/types";
+import type { CreateTournamentRequest, ModelKey, OpenRouterCatalogModel } from "@/types";
 import {
   getOpenRouterCatalog,
   getSettings,
@@ -94,15 +94,6 @@ function parseWordCount(value: string) {
   return Number.isNaN(n) ? null : n;
 }
 
-function dedupeModels(models: OpenRouterCatalogModel[]) {
-  const seen = new Set<string>();
-  return models.filter((m) => {
-    if (seen.has(m.providerModelId)) return false;
-    seen.add(m.providerModelId);
-    return true;
-  });
-}
-
 function sortedIds(models: OpenRouterCatalogModel[]) {
   return models.map((m) => m.providerModelId).sort().join(",");
 }
@@ -113,13 +104,7 @@ function normalizeSearch(value: string) {
 
 /* ─── Props ─────────────────────────────────────────────────────────────── */
 interface SetupFormProps {
-  onSubmit: (data: {
-    prompt: string;
-    genreHint: string;
-    minWords: number;
-    maxWords: number;
-    selectedModels: ModelKey[];
-  }) => void;
+  onSubmit: (data: CreateTournamentRequest) => void;
   isLoading: boolean;
 }
 
@@ -133,7 +118,6 @@ export default function SetupForm({ onSubmit, isLoading }: SetupFormProps) {
 
   // Model state
   const [selectedModels, setSelectedModels] = useState<ModelKey[]>([]);
-  const [availableModels, setAvailableModels] = useState<ModelRegistryEntry[]>([]);
   const [catalogModels, setCatalogModels] = useState<OpenRouterCatalogModel[]>([]);
   const [configuredModels, setConfiguredModels] = useState<OpenRouterCatalogModel[]>([]);
 
@@ -179,32 +163,24 @@ export default function SetupForm({ onSubmit, isLoading }: SetupFormProps) {
     Promise.all([getSettings(), getOpenRouterCatalog()])
       .then(([settings, catalog]) => {
         setHasApiKey(settings.hasOpenRouterApiKey);
-        setAvailableModels(settings.models);
         setCatalogModels(catalog);
 
         const byId = new Map(catalog.map((m) => [m.providerModelId, m]));
-        const configured = dedupeModels(
-          settings.models.slice(0, MAX_SELECTED_MODELS).map(
-            (m) =>
-              byId.get(m.providerModelId) ?? {
-                modelKey: m.modelKey,
-                displayName: m.displayName,
-                modelId: m.providerModelId.split("/").pop() ?? m.providerModelId,
-                providerModelId: m.providerModelId,
-                providerOrder: [],
-                family: null,
-                contextLength: null,
-                inputCost: null,
-                outputCost: null,
-                releaseDate: null,
-                lastUpdated: null,
-              }
-          )
+        const configured = settings.models.map(
+          (m) =>
+            byId.get(m.providerModelId) ?? {
+              modelKey: m.modelKey,
+              displayName: m.displayName,
+              modelId: m.providerModelId.split("/").pop() ?? m.providerModelId,
+              providerModelId: m.providerModelId,
+              providerOrder: [],
+              family: null,
+            }
         );
 
         lastSavedIds.current = sortedIds(configured);
         setConfiguredModels(configured);
-        setSelectedModels(settings.models.slice(0, MAX_SELECTED_MODELS).map((m) => m.modelKey));
+        setSelectedModels(settings.models.map((m) => m.modelKey));
       })
       .catch((err) =>
         setApiKeyMsg(err instanceof Error ? err.message : "Failed to load settings")
@@ -220,9 +196,7 @@ export default function SetupForm({ onSubmit, isLoading }: SetupFormProps) {
     setSaveStatus("saving");
     const timer = setTimeout(async () => {
       try {
-        const deduped = dedupeModels(configuredModels);
-        const saved = await saveConfiguredModels(deduped);
-        setAvailableModels(saved);
+        const saved = await saveConfiguredModels(configuredModels);
         setSelectedModels(saved.map((m) => m.modelKey));
         lastSavedIds.current = current;
         setSaveStatus("saved");
@@ -304,11 +278,6 @@ export default function SetupForm({ onSubmit, isLoading }: SetupFormProps) {
   /* ── Preset actions ───────────────────────────────────────────────────── */
   const allPresets = [...BUILT_IN_PRESETS, ...customPresets];
 
-  function activePresetId(): string | null {
-    const current = sortedIds(configuredModels);
-    return allPresets.find((p) => [...p.modelIds].sort().join(",") === current)?.id ?? null;
-  }
-
   function applyPreset(preset: ModelPreset) {
     const byId = new Map(catalogModels.map((m) => [m.providerModelId, m]));
     const models = preset.modelIds
@@ -361,31 +330,23 @@ export default function SetupForm({ onSubmit, isLoading }: SetupFormProps) {
   }
 
   /* ── Submit ───────────────────────────────────────────────────────────── */
+  const isValid =
+    prompt.trim().length > 0 && selectedModels.length >= MIN_SELECTED_MODELS && validWordCounts;
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (
-      !prompt.trim() ||
-      selectedModels.length < MIN_SELECTED_MODELS ||
-      selectedModels.length > MAX_SELECTED_MODELS ||
-      !validWordCounts
-    )
-      return;
+    if (!isValid) return;
     onSubmit({
       prompt: prompt.trim(),
-      genreHint: genreHint.trim(),
+      genreHint: genreHint.trim() || null,
       minWords: minWords!,
       maxWords: maxWords!,
-      selectedModels: [...new Set(selectedModels)],
+      selectedModels,
     });
   }
 
-  const isValid =
-    prompt.trim().length > 0 &&
-    selectedModels.length >= MIN_SELECTED_MODELS &&
-    selectedModels.length <= MAX_SELECTED_MODELS &&
-    validWordCounts;
-
-  const currentPresetId = activePresetId();
+  const currentIds = sortedIds(configuredModels);
+  const currentPresetId = allPresets.find((p) => [...p.modelIds].sort().join(",") === currentIds)?.id;
 
   /* ─── Render ──────────────────────────────────────────────────────────── */
   return (
@@ -719,22 +680,12 @@ export default function SetupForm({ onSubmit, isLoading }: SetupFormProps) {
           )}
 
           {/* Validation hints */}
-          {availableModels.length < MIN_SELECTED_MODELS && (
+          {selectedModels.length < MIN_SELECTED_MODELS && (
             <p
               className="text-sm"
               style={{ color: "oklch(65% 0.14 22)", fontFamily: "var(--font-sans)" }}
             >
               Save at least 2 models to run a tournament.
-            </p>
-          )}
-          {selectedModels.length < MIN_SELECTED_MODELS && selectedModels.length > 0 && (
-            <p
-              className="text-sm"
-              style={{ color: "oklch(65% 0.14 22)", fontFamily: "var(--font-sans)" }}
-            >
-              {MIN_SELECTED_MODELS - selectedModels.length === 1
-                ? "Select 1 more model"
-                : `Select ${MIN_SELECTED_MODELS - selectedModels.length} more models`}
             </p>
           )}
         </div>

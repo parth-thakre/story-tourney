@@ -1,4 +1,4 @@
-import { ModelAdapter, ModelKey } from "../types";
+import { ModelAdapter, ModelKey, ModelRequest } from "../types";
 import { stableHash, wordCount } from "../utils";
 import { GenerationOutput, RankingOutput, ReviewOutput, RevisionOutput } from "../validation";
 
@@ -14,18 +14,12 @@ function titleCase(text: string) {
     .join(" ");
 }
 
-function extractTask(system?: string) {
-  const match = system?.match(/TASK:(generation|review|revision|ranking)/i);
-  return match?.[1].toLowerCase() ?? "generation";
-}
-
 function pickSentence(seed: number, options: string[]) {
   return options[seed % options.length];
 }
 
 function buildStory(prompt: string, modelKey: string, extra: string) {
-  const words = splitPrompt(prompt);
-  const focus = words.slice(0, 6).join(" ") || prompt;
+  const focus = splitPrompt(prompt).slice(0, 6).join(" ");
   const tone = pickSentence(stableHash(`${modelKey}:${prompt}`), [
     "quietly lyrical",
     "tight and cinematic",
@@ -49,7 +43,7 @@ function mockGeneration(modelKey: string, prompt: string): GenerationOutput {
     `A turning-point scene forces the protagonist to choose between comfort and consequence.`
   );
   return {
-    title: titleCase(`${splitPrompt(prompt).slice(0, 3).join(" ")} ${modelKey}`.trim()) || `Story ${titleSeed % 1000}`,
+    title: titleCase(`${splitPrompt(prompt).slice(0, 3).join(" ")} ${modelKey}`),
     story: body,
     word_count_estimate: wordCount(body),
     author_note: `I emphasized ${pickSentence(titleSeed, [
@@ -65,15 +59,11 @@ function scoreFromHash(seed: number, offset: number) {
   return 4 + ((seed + offset) % 6);
 }
 
-function reviewLabelScore(label: string, story: string, reviewer: string) {
-  return stableHash(`${label}:${story}:${reviewer}`);
-}
-
 function mockReview(prompt: string): ReviewOutput {
   const storyEntries = prompt.match(/Story \d+:\nTitle:[\s\S]*?(?=\n\nStory \d+:|$)/g) ?? [];
   const reviews = storyEntries.map((entry, index) => {
     const label = `Story ${index + 1}`;
-    const scoreSeed = reviewLabelScore(label, entry, prompt);
+    const scoreSeed = stableHash(`${label}:${entry}:${prompt}`);
     const strengths = [
       pickSentence(scoreSeed, [
         "Strong narrative momentum.",
@@ -132,16 +122,16 @@ function mockReview(prompt: string): ReviewOutput {
 
 function mockRevision(prompt: string): RevisionOutput {
   const seed = stableHash(prompt);
-  const shouldRevise = (seed % 3) !== 0;
-  if (!shouldRevise) {
+  const title = pickSentence(seed, [
+    "A Better Way Home",
+    "What the Dark Keeps",
+    "The Last Quiet Hour",
+    "The Shape of Leaving",
+  ]);
+  if (seed % 3 === 0) {
     return {
       should_revise: false,
-      title: pickSentence(seed, [
-        "A Better Way Home",
-        "What the Dark Keeps",
-        "The Last Quiet Hour",
-        "The Shape of Leaving",
-      ]),
+      title,
       story: buildStory(
         prompt,
         "revision",
@@ -153,12 +143,7 @@ function mockRevision(prompt: string): RevisionOutput {
   }
   return {
     should_revise: true,
-    title: titleCase(pickSentence(seed, [
-      "A Better Way Home",
-      "What the Dark Keeps",
-      "The Last Quiet Hour",
-      "The Shape of Leaving",
-    ])),
+    title: titleCase(title),
     story: buildStory(
       prompt,
       "revision",
@@ -181,7 +166,7 @@ function mockRanking(prompt: string): RankingOutput {
     .map((line) => line.trim())
     .filter((line) => /^Story \d+:$/.test(line))
     .map((line) => line.slice(0, -1));
-  const sorted = [...labels].sort((a, b) => stableHash(`${seed}:${a}`) - stableHash(`${seed}:${b}`));
+  const sorted = labels.sort((a, b) => stableHash(`${seed}:${a}`) - stableHash(`${seed}:${b}`));
   const ranking = sorted.map((label, index) => ({
     story_label: label,
     rank: index + 1,
@@ -195,39 +180,28 @@ function mockRanking(prompt: string): RankingOutput {
 
   return {
     ranking,
-    winner_callout: `The top pick is the story that feels most complete and emotionally sure-footed in this round.`,
+    winner_callout: "The top pick is the story that feels most complete and emotionally sure-footed in this round.",
   };
 }
 
+function mockOutput(modelKey: ModelKey, { system, prompt }: ModelRequest) {
+  switch (system) {
+    case "TASK:review":
+      return mockReview(prompt);
+    case "TASK:revision":
+      return mockRevision(prompt);
+    case "TASK:ranking":
+      return mockRanking(prompt);
+    default:
+      return mockGeneration(modelKey, prompt);
+  }
+}
+
 export class MockModelAdapter implements ModelAdapter {
-  constructor(
-    public readonly modelKey: ModelKey,
-    public readonly displayName: string,
-  ) {}
+  constructor(private readonly modelKey: ModelKey) {}
 
-  async generateJson<T>(input: { system?: string; prompt: string; temperature?: number }): Promise<{ parsed: T; rawResponse: unknown; requestBody: unknown }> {
-    const task = extractTask(input.system);
-    const payload = (() => {
-      if (task === "review") {
-        return mockReview(input.prompt);
-      }
-      if (task === "revision") {
-        return mockRevision(input.prompt);
-      }
-      if (task === "ranking") {
-        return mockRanking(input.prompt);
-      }
-      return mockGeneration(this.modelKey, input.prompt);
-    })();
-
-    return {
-      parsed: payload as T,
-      rawResponse: payload,
-      requestBody: {
-        system: input.system,
-        prompt: input.prompt,
-        temperature: input.temperature,
-      },
-    };
+  async generateJson(input: ModelRequest) {
+    const output = mockOutput(this.modelKey, input);
+    return { parsed: output, rawResponse: output, requestBody: input };
   }
 }

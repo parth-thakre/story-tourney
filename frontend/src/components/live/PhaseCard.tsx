@@ -1,48 +1,54 @@
 "use client";
 
 import { useState } from "react";
-import { type TournamentView, type PhaseName, type ProviderCall, type DisplayPhase } from "@/types";
+import type { DisplayPhase, PhaseName, ProviderCall, StoryVersion, TournamentView } from "@/types";
 import DevDrawer from "@/components/live/DevDrawer";
+
+export type PhaseCardStatus = "pending" | "active" | "completed" | "failed";
 
 interface PhaseCardProps {
   number: number;
   label: string;
   phaseKey: DisplayPhase;
-  status: "pending" | "active" | "completed" | "failed";
+  status: PhaseCardStatus;
   progress: { complete: number; total: number; failed: number };
   data: TournamentView;
   onRetry: () => void;
   retrying: boolean;
 }
 
-// Border + text color for each phase when active
-const PHASE_CIRCLE: Record<string, { border: string; text: string; bg: string }> = {
-  generation: {
-    border: "var(--phase-teal)",
-    text: "var(--phase-teal)",
-    bg: "oklch(67% 0.14 189 / 0.1)",
-  },
-  review: {
-    border: "var(--phase-orange)",
-    text: "var(--phase-orange)",
-    bg: "oklch(70% 0.15 43 / 0.1)",
-  },
-  revision: {
-    border: "var(--phase-blue)",
-    text: "var(--phase-blue)",
-    bg: "oklch(66% 0.15 260 / 0.1)",
-  },
-  ranking: {
-    border: "var(--text-2)",
-    text: "var(--text-2)",
-    bg: "var(--surface-raised)",
-  },
-  reveal: {
-    border: "var(--phase-amber)",
-    text: "var(--phase-amber)",
-    bg: "oklch(75% 0.15 80 / 0.1)",
-  },
+const ACTIVE_CIRCLE: Record<DisplayPhase, { color: string; background: string }> = {
+  generation: { color: "var(--phase-teal)", background: "oklch(67% 0.14 189 / 0.1)" },
+  review: { color: "var(--phase-orange)", background: "oklch(70% 0.15 43 / 0.1)" },
+  revision: { color: "var(--phase-blue)", background: "oklch(66% 0.15 260 / 0.1)" },
+  ranking: { color: "var(--text-2)", background: "var(--surface-raised)" },
+  reveal: { color: "var(--phase-amber)", background: "oklch(75% 0.15 80 / 0.1)" },
 };
+
+function circleStyle(status: PhaseCardStatus, phase: DisplayPhase): React.CSSProperties {
+  switch (status) {
+    case "completed":
+      return {
+        background: "oklch(70% 0.145 148 / 0.12)",
+        border: "2px solid oklch(50% 0.10 148 / 0.7)",
+        color: "var(--success)",
+      };
+    case "active":
+      return { ...ACTIVE_CIRCLE[phase], border: `2px solid ${ACTIVE_CIRCLE[phase].color}` };
+    case "failed":
+      return {
+        background: "oklch(55% 0.175 22 / 0.1)",
+        border: "2px solid oklch(50% 0.14 22 / 0.6)",
+        color: "var(--error)",
+      };
+    case "pending":
+      return {
+        background: "var(--bg)",
+        border: "2px solid var(--border-muted)",
+        color: "var(--text-3)",
+      };
+  }
+}
 
 export default function PhaseCard({
   number,
@@ -56,44 +62,9 @@ export default function PhaseCard({
 }: PhaseCardProps) {
   const [expanded, setExpanded] = useState(status !== "pending");
 
-  const progressText = `${Math.min(progress.complete, progress.total)}/${progress.total}`;
-  const phase = PHASE_CIRCLE[phaseKey] ?? PHASE_CIRCLE.ranking;
-
-  // Circle styles per status
-  let circleStyle: React.CSSProperties;
-  if (status === "completed") {
-    circleStyle = {
-      background: "oklch(70% 0.145 148 / 0.12)",
-      border: "2px solid oklch(50% 0.10 148 / 0.7)",
-      color: "var(--success)",
-    };
-  } else if (status === "active") {
-    circleStyle = {
-      background: phase.bg,
-      border: `2px solid ${phase.border}`,
-      color: phase.text,
-    };
-  } else if (status === "failed") {
-    circleStyle = {
-      background: "oklch(55% 0.175 22 / 0.1)",
-      border: "2px solid oklch(50% 0.14 22 / 0.6)",
-      color: "var(--error)",
-    };
-  } else {
-    circleStyle = {
-      background: "var(--bg)",
-      border: "2px solid var(--border-muted)",
-      color: "var(--text-3)",
-    };
-  }
-
   return (
     <div
-      className={`phase-card ${
-        status === "active" ? "phase-card--active" : ""
-      } ${status === "completed" ? "phase-card--completed" : ""} ${
-        status === "failed" ? "phase-card--failed" : ""
-      }`}
+      className={`phase-card ${status === "pending" ? "" : `phase-card--${status}`}`}
     >
       <button
         type="button"
@@ -102,18 +73,16 @@ export default function PhaseCard({
         style={{ background: "none" }}
       >
         <div className="flex items-center gap-3.5">
-          {/* Phase number circle */}
           <span
             className="flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold shrink-0"
             style={{
               fontFamily: "var(--font-sans)",
-              ...circleStyle,
+              ...circleStyle(status, phaseKey),
             }}
           >
             {status === "completed" ? "✓" : status === "failed" ? "!" : number}
           </span>
 
-          {/* Phase label */}
           <span
             className="font-serif text-base font-semibold"
             style={{
@@ -145,7 +114,7 @@ export default function PhaseCard({
                   : "var(--text-2)",
             }}
           >
-            {progressText}
+            {progress.complete}/{progress.total}
           </span>
           {status === "active" && <span className="pulse-dot" />}
           <span
@@ -163,7 +132,7 @@ export default function PhaseCard({
       {expanded && phaseKey !== "reveal" && (
         <div className="px-5 pb-4" style={{ borderTop: "1px solid var(--border-muted)" }}>
           <PhaseContent
-            phaseKey={phaseKey as PhaseName}
+            phaseKey={phaseKey}
             data={data}
             onRetry={onRetry}
             retrying={retrying}
@@ -194,6 +163,33 @@ export default function PhaseCard({
   );
 }
 
+const ROW_LABELS: Record<PhaseName, string> = {
+  generation: "Story",
+  review: "Reviewer",
+  revision: "Revision",
+  ranking: "Judge",
+};
+
+/** What a model produced in a phase, or undefined if it has not finished. */
+function completedDetail(phase: PhaseName, data: TournamentView, modelKey: string) {
+  const storySummary = (round: StoryVersion["round"]) => {
+    const story = data.storyVersions.find((s) => s.modelKey === modelKey && s.round === round);
+    return story && `${story.title} · ${story.wordCount} words`;
+  };
+  switch (phase) {
+    case "generation":
+      return storySummary("original");
+    case "review": {
+      const count = data.reviews.filter((r) => r.reviewerModelKey === modelKey).length;
+      return count > 0 ? `Reviewed ${count} stories` : undefined;
+    }
+    case "revision":
+      return storySummary("revised");
+    case "ranking":
+      return data.finalRankings.some((r) => r.reviewerModelKey === modelKey) ? "Ranked all stories" : undefined;
+  }
+}
+
 function PhaseContent({
   phaseKey,
   data,
@@ -205,169 +201,32 @@ function PhaseContent({
   onRetry: () => void;
   retrying: boolean;
 }) {
-  const models = data.models;
-
-  if (phaseKey === "generation") {
-    return (
-      <div className="flex flex-col gap-1.5 pt-3">
-        {models.map((model, i) => {
-          const story = data.storyVersions.find(
-            (s) => s.modelKey === model.modelKey && s.round === "original"
-          );
-          const call = latestCall(data.providerCalls, "generation", model.modelKey);
-          const attempts = attemptCount(data.providerCalls, "generation", model.modelKey);
-          const done = !!story;
-          const failed = !done && call?.status === "failed";
-          return (
-            <ModelCallRow
-              key={model.modelKey}
-              label={`Story ${i + 1} · ${model.displayName}`}
-              done={done}
-              failed={failed}
-              detail={
-                done
-                  ? `${story.title} · ${story.wordCount} words`
-                  : failed
-                  ? call!.error ?? "Error"
-                  : call?.status === "pending"
-                  ? "Running…"
-                  : undefined
-              }
-              call={call}
-              attempts={attempts}
-              onRetry={onRetry}
-              retrying={retrying}
-            />
-          );
-        })}
-      </div>
-    );
-  }
-
-  if (phaseKey === "review") {
-    return (
-      <div className="flex flex-col gap-1.5 pt-3">
-        {models.map((model, i) => {
-          const reviews = data.reviews.filter((r) => r.reviewerModelKey === model.modelKey);
-          const call = latestCall(data.providerCalls, "review", model.modelKey);
-          const attempts = attemptCount(data.providerCalls, "review", model.modelKey);
-          const done = reviews.length > 0;
-          const failed = !done && call?.status === "failed";
-          return (
-            <ModelCallRow
-              key={model.modelKey}
-              label={`Reviewer ${i + 1} · ${model.displayName}`}
-              done={done}
-              failed={failed}
-              detail={
-                done
-                  ? `Reviewed ${reviews.length} stories`
-                  : failed
-                  ? call!.error ?? "Error"
-                  : call?.status === "pending"
-                  ? "Running…"
-                  : undefined
-              }
-              call={call}
-              attempts={attempts}
-              onRetry={onRetry}
-              retrying={retrying}
-            />
-          );
-        })}
-      </div>
-    );
-  }
-
-  if (phaseKey === "revision") {
-    return (
-      <div className="flex flex-col gap-1.5 pt-3">
-        {models.map((model, i) => {
-          const revision = data.storyVersions.find(
-            (s) => s.modelKey === model.modelKey && s.round === "revised"
-          );
-          const call = latestCall(data.providerCalls, "revision", model.modelKey);
-          const attempts = attemptCount(data.providerCalls, "revision", model.modelKey);
-          const done = !!revision;
-          const failed = !done && call?.status === "failed";
-          return (
-            <ModelCallRow
-              key={model.modelKey}
-              label={`Revision ${i + 1} · ${model.displayName}`}
-              done={done}
-              failed={failed}
-              detail={
-                done
-                  ? `${revision.title} · ${revision.wordCount} words`
-                  : failed
-                  ? call!.error ?? "Error"
-                  : call?.status === "pending"
-                  ? "Running…"
-                  : undefined
-              }
-              call={call}
-              attempts={attempts}
-              onRetry={onRetry}
-              retrying={retrying}
-            />
-          );
-        })}
-      </div>
-    );
-  }
-
-  if (phaseKey === "ranking") {
-    return (
-      <div className="flex flex-col gap-1.5 pt-3">
-        {models.map((model, i) => {
-          const rankings = data.finalRankings.filter(
-            (r) => r.reviewerModelKey === model.modelKey
-          );
-          const call = latestCall(data.providerCalls, "ranking", model.modelKey);
-          const attempts = attemptCount(data.providerCalls, "ranking", model.modelKey);
-          const done = rankings.length > 0;
-          const failed = !done && call?.status === "failed";
-          return (
-            <ModelCallRow
-              key={model.modelKey}
-              label={`Judge ${i + 1} · ${model.displayName}`}
-              done={done}
-              failed={failed}
-              detail={
-                done
-                  ? "Ranked all stories"
-                  : failed
-                  ? call!.error ?? "Error"
-                  : call?.status === "pending"
-                  ? "Running…"
-                  : undefined
-              }
-              call={call}
-              attempts={attempts}
-              onRetry={onRetry}
-              retrying={retrying}
-            />
-          );
-        })}
-      </div>
-    );
-  }
-
-  return null;
-}
-
-function latestCall(
-  calls: ProviderCall[],
-  phase: PhaseName,
-  modelKey: string
-): ProviderCall | undefined {
-  const matching = calls.filter((c) => c.phase === phase && c.modelKey === modelKey);
-  if (matching.length === 0) return undefined;
-  return matching.reduce((a, b) => (b.attempt > a.attempt ? b : a));
-}
-
-function attemptCount(calls: ProviderCall[], phase: PhaseName, modelKey: string): number {
-  return calls.filter((c) => c.phase === phase && c.modelKey === modelKey).length;
+  return (
+    <div className="flex flex-col gap-1.5 pt-3">
+      {data.models.map(({ modelKey, displayName }, i) => {
+        const calls = data.providerCalls
+          .filter((c) => c.phase === phaseKey && c.modelKey === modelKey)
+          .sort((a, b) => a.attempt - b.attempt);
+        const call = calls.at(-1);
+        const result = completedDetail(phaseKey, data, modelKey);
+        const done = result !== undefined;
+        const failed = !done && call?.status === "failed";
+        return (
+          <ModelCallRow
+            key={modelKey}
+            label={`${ROW_LABELS[phaseKey]} ${i + 1} · ${displayName}`}
+            done={done}
+            failed={failed}
+            detail={failed ? (call.error ?? "Error") : result}
+            call={call}
+            attempts={calls.length}
+            onRetry={onRetry}
+            retrying={retrying}
+          />
+        );
+      })}
+    </div>
+  );
 }
 
 function ModelCallRow({

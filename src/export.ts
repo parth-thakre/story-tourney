@@ -1,7 +1,8 @@
 import { repository } from "./repository";
-import { TournamentView } from "./types";
+import { TournamentResult, TournamentView } from "./types";
 
-function formatStoryCard(view: TournamentView, storyVersionId: string) {
+function formatStoryCard(view: TournamentView, result: TournamentResult) {
+  const { storyVersionId } = result;
   const story = view.storyVersions.find((item) => item.id === storyVersionId);
   if (!story) {
     return "";
@@ -9,12 +10,11 @@ function formatStoryCard(view: TournamentView, storyVersionId: string) {
   const model = view.models.find((item) => item.modelKey === story.modelKey);
   const reviewsReceived = view.reviews.filter((review) => review.targetStoryVersionId === storyVersionId);
   const rankingsReceived = view.finalRankings.filter((ranking) => ranking.rankedStoryVersionId === storyVersionId);
-  const result = view.results.find((item) => item.storyVersionId === storyVersionId);
 
   return [
-    `## ${result?.finalRank ?? "?"} place - ${model?.displayName ?? story.modelKey}`,
+    `## ${result.finalRank} place - ${model?.displayName ?? story.modelKey}`,
     `**Title:** ${story.title}`,
-    `**Borda points:** ${result?.bordaPoints ?? 0}`,
+    `**Borda points:** ${result.bordaPoints}`,
     `**Story:**`,
     story.body,
     story.changeSummary ? `**Change summary:** ${story.changeSummary}` : "",
@@ -35,15 +35,13 @@ function formatStoryCard(view: TournamentView, storyVersionId: string) {
 
 export function buildMarkdownExport(tournamentId: string) {
   const view = repository.buildTournamentView(tournamentId);
-  const sortedResults = [...view.results].sort((left, right) => left.finalRank - right.finalRank || right.bordaPoints - left.bordaPoints);
   return [
     `# Story Tournament`,
     `**Prompt:** ${view.tournament.prompt}`,
     view.tournament.genreHint ? `**Genre hint:** ${view.tournament.genreHint}` : "",
     `**Word count:** ${view.tournament.minWords}-${view.tournament.maxWords}`,
     `**Status:** ${view.tournament.status}`,
-    "",
-    ...sortedResults.map((result) => formatStoryCard(view, result.storyVersionId)),
+    ...view.results.map((result) => formatStoryCard(view, result)),
   ]
     .filter(Boolean)
     .join("\n\n");

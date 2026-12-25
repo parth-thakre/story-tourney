@@ -11,6 +11,7 @@
 ## Requirements
 
 - Docker with `docker compose`
+- Node 20.12 or newer to run the host scripts (Node 22 LTS recommended)
 - optional: Tailscale
 
 The supported scripts work on Windows and Linux, including Raspberry Pi systems that can run Docker and Node.

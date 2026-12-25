@@ -6,7 +6,7 @@ Inspired by Theo.
 
 ## What It Does
 
-Story Tourney runs the same prompt through four models, anonymizes the outputs, has them review each other, gives each one a revision pass, and then ranks the final stories.
+Story Tourney runs the same prompt through two to four models, anonymizes the outputs, has them review each other, gives each one a revision pass, and then ranks the final stories.
 
 ## Stack
 

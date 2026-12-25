@@ -1,16 +1,19 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { config as loadEnv } from "dotenv";
+import { loadEnv } from "./load-env.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
 const composeFile = path.join(repoRoot, "docker-compose.yml");
-const envFile = path.join(repoRoot, ".env");
 
-loadEnv({ path: envFile, quiet: true });
+loadEnv(path.join(repoRoot, ".env"));
 
-ensureCommand("docker", ["compose", "version"], "docker compose is required");
+const composeCheck = spawnSync("docker", ["compose", "version"], { stdio: "ignore" });
+if (composeCheck.error || composeCheck.status !== 0) {
+  console.error("docker compose is required");
+  process.exit(1);
+}
 
 const env = {
   ...process.env,
@@ -39,21 +42,3 @@ if (upResult.status !== 0) {
 }
 
 console.log(`\nLocal URL: http://${env.FRONTEND_BIND_IP}:9965`);
-
-function ensureCommand(command, args, message) {
-  const result = spawnSync(command, args, { stdio: "ignore" });
-
-  if (result.error && result.error.code === "ENOENT") {
-    console.error(message);
-    process.exit(1);
-  }
-
-  if (result.error) {
-    throw result.error;
-  }
-
-  if (result.status !== 0) {
-    console.error(message);
-    process.exit(result.status ?? 1);
-  }
-}

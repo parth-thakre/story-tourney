@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import { getTournamentExportUrl } from "@/lib/api";
+import { placeLabel } from "@/lib/format";
 import { type TournamentView } from "@/types";
 import WinnerCard from "@/components/results/WinnerCard";
 import StoryCard from "@/components/results/StoryCard";
@@ -13,50 +13,23 @@ interface ResultsViewProps {
 }
 
 export default function ResultsView({ data, onNewPrompt, onRunAgain }: ResultsViewProps) {
-  const [exporting, setExporting] = useState(false);
-
   const { tournament, storyVersions, reviews, finalRankings, results } = data;
   const modelNames = Object.fromEntries(
     data.models.map((model) => [model.modelKey, model.displayName])
-  ) as Record<string, string>;
+  );
   const originalStories = storyVersions.filter((s) => s.round === "original");
   const revisedStories = storyVersions.filter((s) => s.round === "revised");
 
-  const sortedResults = [...results].sort((a, b) => a.finalRank - b.finalRank);
-  const resultGroups = sortedResults.reduce<
-    Array<{ rank: number; items: typeof sortedResults }>
-  >((groups, result) => {
-    const existing = groups.find((group) => group.rank === result.finalRank);
-    if (existing) {
-      existing.items.push(result);
-      return groups;
-    }
-    groups.push({ rank: result.finalRank, items: [result] });
-    return groups;
-  }, []);
+  // Results arrive ordered by rank; tied stories share a group.
+  const ranks = [...new Set(results.map((result) => result.finalRank))];
 
-  function ordinal(rank: number) {
-    if (rank === 1) return "1st";
-    if (rank === 2) return "2nd";
-    if (rank === 3) return "3rd";
-    return `${rank}th`;
-  }
-
-  async function handleExport(format: "md" | "txt") {
-    setExporting(true);
-    try {
-      const url = getTournamentExportUrl(tournament.id, format);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `tournament-${tournament.id}.${format}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Export failed");
-    } finally {
-      setExporting(false);
-    }
+  function handleExport(format: "md" | "txt") {
+    const a = document.createElement("a");
+    a.href = getTournamentExportUrl(tournament.id, format);
+    a.download = `tournament-${tournament.id}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   return (
@@ -87,64 +60,43 @@ export default function ResultsView({ data, onNewPrompt, onRunAgain }: ResultsVi
       </header>
 
       <div className="w-full max-w-3xl flex flex-col gap-8">
-        {resultGroups.map((group, groupIndex) => (
-          <div key={`rank-${group.rank}`} className="flex flex-col gap-6">
-            {group.items.length > 1 && (
-              <div className="tie-banner">
-                <p
-                  className="text-xs uppercase tracking-[0.18em]"
-                  style={{ color: "var(--accent)", fontFamily: "var(--font-sans)" }}
-                >
-                  Tie for {ordinal(group.rank)} Place
-                </p>
-              </div>
-            )}
-            {group.items.map((result) => {
-              const revisedStory = revisedStories.find((s) => s.id === result.storyVersionId);
-              const originalStory =
-                originalStories.find((s) => s.modelKey === revisedStory?.modelKey) ?? null;
-              if (!revisedStory) return null;
-
-              const storyReviews = reviews.filter((r) =>
-                originalStory ? r.targetStoryVersionId === originalStory.id : false
-              );
-              const storyRankings = finalRankings.filter(
-                (r) => r.rankedStoryVersionId === result.storyVersionId
-              );
-
-              if (groupIndex === 0 && group.rank === 1) {
+        {ranks.map((rank) => {
+          const group = results.filter((result) => result.finalRank === rank);
+          return (
+            <div key={rank} className="flex flex-col gap-6">
+              {group.length > 1 && (
+                <div className="tie-banner">
+                  <p
+                    className="text-xs uppercase tracking-[0.18em]"
+                    style={{ color: "var(--accent)", fontFamily: "var(--font-sans)" }}
+                  >
+                    Tie for {placeLabel(rank)} Place
+                  </p>
+                </div>
+              )}
+              {group.map((result) => {
+                const story = revisedStories.find((s) => s.id === result.storyVersionId);
+                if (!story) return null;
+                const originalStory = originalStories.find((s) => s.modelKey === story.modelKey) ?? null;
+                const Card = rank === 1 ? WinnerCard : StoryCard;
                 return (
-                  <WinnerCard
-                    key={result.storyVersionId}
+                  <Card
+                    key={story.id}
                     result={result}
-                    story={revisedStory}
+                    story={story}
                     originalStory={originalStory}
-                    reviews={storyReviews}
-                    rankings={storyRankings}
-                    modelName={modelNames[revisedStory.modelKey] ?? revisedStory.modelKey}
+                    reviews={reviews.filter((r) => r.targetStoryVersionId === originalStory?.id)}
+                    rankings={finalRankings.filter((r) => r.rankedStoryVersionId === story.id)}
+                    modelName={modelNames[story.modelKey] ?? story.modelKey}
                     modelNames={modelNames}
                   />
                 );
-              }
-
-              return (
-                <StoryCard
-                  key={result.storyVersionId}
-                  result={result}
-                  story={revisedStory}
-                  originalStory={originalStory}
-                  reviews={storyReviews}
-                  rankings={storyRankings}
-                  modelName={modelNames[revisedStory.modelKey] ?? revisedStory.modelKey}
-                  modelNames={modelNames}
-                />
-              );
-            })}
-          </div>
-        ))}
+              })}
+            </div>
+          );
+        })}
       </div>
 
-      {/* Actions */}
       <div className="w-full max-w-3xl mt-14 pt-8" style={{ borderTop: "1px solid var(--border-muted)" }}>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
           <button onClick={onRunAgain} className="btn-primary">
@@ -154,10 +106,10 @@ export default function ResultsView({ data, onNewPrompt, onRunAgain }: ResultsVi
             Try New Prompt
           </button>
           <div className="flex gap-2">
-            <button onClick={() => handleExport("md")} disabled={exporting} className="btn-ghost">
-              {exporting ? "Exporting…" : "Export Markdown"}
+            <button onClick={() => handleExport("md")} className="btn-ghost">
+              Export Markdown
             </button>
-            <button onClick={() => handleExport("txt")} disabled={exporting} className="btn-ghost">
+            <button onClick={() => handleExport("txt")} className="btn-ghost">
               Export Text
             </button>
           </div>

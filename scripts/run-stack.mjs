@@ -14,14 +14,13 @@ if (mode !== "dev" && mode !== "start") {
   process.exit(1);
 }
 
-const scriptName = mode === "dev" ? "dev" : "start";
 const children = [];
 let shuttingDown = false;
 let requestedExitCode = 0;
 const savedTerminalState = captureTerminalState();
 let terminalRestored = false;
 
-function runProcess(name, args, extraEnv = {}, cwd = repoRoot) {
+function runProcess(name, args, extraEnv, cwd = repoRoot) {
   const command = process.platform === "win32" ? shellCommand : npmCommand;
   const spawnArgs =
     process.platform === "win32"
@@ -45,7 +44,6 @@ function runProcess(name, args, extraEnv = {}, cwd = repoRoot) {
   });
 
   children.push(child);
-  return child;
 }
 
 function toPowerShellCommand(args) {
@@ -135,14 +133,14 @@ process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 process.on("exit", restoreTerminalState);
 
-runProcess("backend", ["run", `${scriptName}:backend`], {
+runProcess("backend", ["run", `${mode}:backend`], {
   HOST: process.env.HOST ?? "127.0.0.1",
   PORT: process.env.PORT ?? "9966",
 });
 
 runProcess(
   "frontend",
-  ["run", scriptName],
+  ["run", mode],
   {
     API_PROXY_URL: process.env.API_PROXY_URL ?? "http://127.0.0.1:9966",
   },

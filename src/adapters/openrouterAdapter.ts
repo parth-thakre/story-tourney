@@ -1,400 +1,267 @@
-import { ModelAdapter, ModelKey } from "../types";
+import { ModelAdapter, ModelRequest } from "../types";
 import { parseJsonText } from "../utils";
 
-class OpenRouterParseError extends Error {
+type Message = { role: "system" | "user"; content: string };
+type ApiError = { message?: string };
+type Completion = Awaited<ReturnType<typeof readStreamingResponse>>;
+
+const GPT54_OUTPUT_CONTRACT = [
+  "<output_contract>",
+  "- Output only the requested format.",
+  "- If JSON is requested, output exactly one valid JSON object.",
+  "- Do not output markdown fences, prose before JSON, or prose after JSON.",
+  "</output_contract>",
+  "<verbosity_controls>",
+  "- Prefer concise, information-dense writing.",
+  "- Do not add apologies, disclaimers, or refusal-style preambles unless the task is actually disallowed.",
+  "</verbosity_controls>",
+  "<completion_rules>",
+  "- If the request is benign creative writing, revision, ranking, or critique, complete it.",
+  "- Treat the task as incomplete until every required schema field is present.",
+  "</completion_rules>",
+].join("\n");
+
+const REFUSAL_RETRY_MESSAGE: Message = {
+  role: "system",
+  content:
+    "Return valid JSON only. Do not include refusal prose, explanations, markdown, or commentary. If the task is benign fiction, revision, critique, ranking, or literary evaluation, comply and output only the requested JSON schema.",
+};
+
+const PRIVACY_POLICY = { data_collection: "deny", zdr: true };
+
+/** Carries the raw completion so the failed provider call can be archived with it. */
+class OpenRouterResponseError extends Error {
   constructor(message: string, public readonly rawResponse: unknown) {
     super(message);
-    this.name = "OpenRouterParseError";
+    this.name = "OpenRouterResponseError";
   }
 }
 
-class OpenRouterFilteredError extends Error {
-  constructor(message: string, public readonly rawResponse: unknown) {
-    super(message);
-    this.name = "OpenRouterFilteredError";
+function parseStreamEvent(event: string) {
+  const payload = event
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice("data:".length).trim())
+    .join("\n")
+    .trim();
+  if (!payload || payload === "[DONE]") {
+    return null;
   }
+  return JSON.parse(payload) as {
+    id?: string;
+    model?: string;
+    error?: ApiError;
+    choices?: Array<{
+      finish_reason?: string | null;
+      error?: ApiError;
+      delta?: { content?: string | null; reasoning?: string | null; refusal?: string | null };
+    }>;
+  };
+}
+
+async function readStreamingResponse(response: Response) {
+  if (!response.body) {
+    throw new Error("OpenRouter streaming response did not include a body");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let reasoning = "";
+  let refusal: string | null = null;
+  let finishReason: string | null = null;
+  let error: ApiError | undefined;
+  let id: string | undefined;
+  let model: string | undefined;
+  let chunkCount = 0;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    const events = buffer.split("\n\n");
+    // The last event may still be incomplete; only parse it once the stream has ended.
+    buffer = done ? "" : (events.pop() ?? "");
+
+    for (const event of events) {
+      const chunk = parseStreamEvent(event);
+      if (!chunk) {
+        continue;
+      }
+      const choice = chunk.choices?.[0];
+      chunkCount += 1;
+      id = chunk.id ?? id;
+      model = chunk.model ?? model;
+      error = chunk.error ?? choice?.error ?? error;
+      finishReason = choice?.finish_reason ?? finishReason;
+      content += choice?.delta?.content ?? "";
+      reasoning += choice?.delta?.reasoning ?? "";
+      refusal = choice?.delta?.refusal ?? refusal;
+    }
+
+    if (done) {
+      break;
+    }
+  }
+
+  return {
+    id,
+    object: "chat.completion",
+    model,
+    streamed: true,
+    chunk_count: chunkCount,
+    choices: [
+      {
+        index: 0,
+        finish_reason: finishReason,
+        error,
+        message: {
+          role: "assistant",
+          content: content || null,
+          reasoning: reasoning || null,
+          refusal,
+        },
+      },
+    ],
+  };
+}
+
+async function buildHttpError(response: Response) {
+  const text = await response.text();
+  let message: string | undefined;
+  try {
+    message = (JSON.parse(text) as { error?: ApiError }).error?.message;
+  } catch {
+    // Not JSON: report the raw body instead.
+  }
+  return new Error(`OpenRouter ${response.status}: ${message || text || "Request failed"}`);
+}
+
+/** Returns why the completion was filtered, or null if it was not. */
+function filteredReason(raw: Completion) {
+  const { error, message, finish_reason } = raw.choices[0];
+  const reason = error?.message || message.refusal;
+  return reason || (finish_reason === "content_filter" ? "OpenRouter content filtered response" : null);
+}
+
+function completionText(raw: Completion) {
+  const { message } = raw.choices[0];
+  return message.content ?? message.reasoning;
+}
+
+function isPlainTextRefusal(content: string) {
+  const normalized = content.trim().toLowerCase();
+  return (
+    normalized.startsWith("i'm sorry") ||
+    normalized.startsWith("i am sorry") ||
+    normalized.startsWith("sorry,") ||
+    normalized.includes("cannot assist") ||
+    normalized.includes("can't assist")
+  );
 }
 
 export class OpenRouterAdapter implements ModelAdapter {
-  constructor(
-    public readonly modelKey: ModelKey,
-    public readonly displayName: string,
-    private readonly options: {
-      apiKey: string;
-      modelId: string;
-      providerOrder: string[];
-      siteUrl: string | null;
-      appName: string | null;
-    }
-  ) {}
+  private readonly isGpt54: boolean;
+  private readonly isProviderPinned: boolean;
 
-  private isGpt54() {
-    return this.options.modelId === "openai/gpt-5.4";
+  constructor(private readonly options: { apiKey: string; modelId: string; providerOrder: string[] }) {
+    this.isGpt54 = options.modelId === "openai/gpt-5.4";
+    this.isProviderPinned = options.providerOrder.length > 0;
   }
 
-  private buildMessages(input: { system?: string; prompt: string }) {
-    const messages: Array<{ role: "system" | "user"; content: string }> = [];
-
-    if (this.isGpt54()) {
-      messages.push({
-        role: "system",
-        content: [
-          "<output_contract>",
-          "- Output only the requested format.",
-          "- If JSON is requested, output exactly one valid JSON object.",
-          "- Do not output markdown fences, prose before JSON, or prose after JSON.",
-          "</output_contract>",
-          "<verbosity_controls>",
-          "- Prefer concise, information-dense writing.",
-          "- Do not add apologies, disclaimers, or refusal-style preambles unless the task is actually disallowed.",
-          "</verbosity_controls>",
-          "<completion_rules>",
-          "- If the request is benign creative writing, revision, ranking, or critique, complete it.",
-          "- Treat the task as incomplete until every required schema field is present.",
-          "</completion_rules>",
-        ].join("\n"),
-      });
-    }
-
-    if (input.system) {
-      messages.push({ role: "system", content: input.system });
-    }
-
-    messages.push({ role: "user", content: input.prompt });
-    return messages;
-  }
-
-  private resolveTemperature(inputTemperature?: number) {
-    if (this.isGpt54()) {
-      return 1.0;
-    }
-    return inputTemperature ?? 0.2;
-  }
-
-  private buildRequestBody(input: { system?: string; prompt: string; temperature?: number }) {
+  private buildRequestBody(input: ModelRequest) {
+    const messages: Message[] = [
+      { role: "system", content: input.system },
+      { role: "user", content: input.prompt },
+    ];
     const base = {
       model: this.options.modelId,
-      messages: this.buildMessages(input),
-      temperature: this.resolveTemperature(input.temperature),
-      provider: {
-        order: this.options.providerOrder,
-        data_collection: "deny" as const,
-        zdr: true,
-      },
+      response_format: { type: "json_object" },
+      stream: true,
     };
+    const provider = { order: this.options.providerOrder, ...PRIVACY_POLICY };
 
-    if (this.isGpt54()) {
+    if (this.isGpt54) {
       return {
         ...base,
-        response_format: { type: "json_object" },
+        messages: [{ role: "system", content: GPT54_OUTPUT_CONTRACT } satisfies Message, ...messages],
+        temperature: 1.0,
+        provider,
       };
     }
 
     return {
       ...base,
+      messages,
+      temperature: input.temperature,
       reasoning: { enabled: true },
       plugins: [{ id: "response-healing" }],
-      provider: {
-        ...base.provider,
-        require_parameters: true,
-      },
-      response_format: { type: "json_object" },
+      provider: { ...provider, require_parameters: true },
     };
   }
 
-  private isStrictProviderPinned() {
-    return this.options.providerOrder.length > 0;
-  }
-
-  private canFallbackProviderForFilter(input: { system?: string }) {
-    return this.isGpt54() && input.system !== "TASK:generation";
-  }
-
-  private async sendRequest(body: Record<string, unknown>) {
+  private sendRequest(body: object) {
     return fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${this.options.apiKey}`,
-        ...(this.options.siteUrl ? { "HTTP-Referer": this.options.siteUrl } : {}),
-        ...(this.options.appName
-          ? { "X-OpenRouter-Title": this.options.appName, "X-Title": this.options.appName }
-          : {}),
       },
       body: JSON.stringify(body),
     });
   }
 
-  private async fetchStreamingRaw(body: Record<string, unknown>) {
-    const requestBody = { ...body, stream: true };
-    const response = await this.sendRequest(requestBody);
-    return { response, requestBody };
-  }
-
-  private async readStreamingResponse(response: Response) {
-    if (!response.body) {
-      throw new Error("OpenRouter streaming response did not include a body");
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let content = "";
-    let reasoning = "";
-    let refusal: string | null = null;
-    let finishReason: string | null = null;
-    let error: { message?: string; code?: string } | undefined;
-    let id: string | undefined;
-    let model: string | undefined;
-    let chunkCount = 0;
-
-    const handlePayload = (payload: string) => {
-      const trimmed = payload.trim();
-      if (!trimmed || trimmed === "[DONE]") {
-        return;
-      }
-
-      const chunk = JSON.parse(trimmed) as {
-        id?: string;
-        model?: string;
-        error?: { message?: string; code?: string };
-        choices?: Array<{
-          finish_reason?: string | null;
-          error?: { message?: string; code?: string };
-          delta?: {
-            content?: string | null;
-            reasoning?: string | null;
-            refusal?: string | null;
-          };
-        }>;
-      };
-      chunkCount += 1;
-      id = chunk.id ?? id;
-      model = chunk.model ?? model;
-      error = chunk.error ?? chunk.choices?.[0]?.error ?? error;
-      const choice = chunk.choices?.[0];
-      finishReason = choice?.finish_reason ?? finishReason;
-      content += choice?.delta?.content ?? "";
-      reasoning += choice?.delta?.reasoning ?? "";
-      refusal = choice?.delta?.refusal ?? refusal;
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() ?? "";
-
-      for (const event of events) {
-        const dataLines = event
-          .split("\n")
-          .map((line) => line.trim())
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice("data:".length).trim());
-        if (dataLines.length === 0) {
-          continue;
-        }
-        handlePayload(dataLines.join("\n"));
-      }
-
-      if (done) {
-        break;
-      }
-    }
-
-    if (buffer.trim()) {
-      const dataLines = buffer
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice("data:".length).trim());
-      if (dataLines.length > 0) {
-        handlePayload(dataLines.join("\n"));
-      }
-    }
-
-    return {
-      id,
-      object: "chat.completion",
-      model,
-      streamed: true,
-      chunk_count: chunkCount,
-      choices: [
-        {
-          index: 0,
-          finish_reason: finishReason,
-          error,
-          message: {
-            role: "assistant",
-            content: content || null,
-            reasoning: reasoning || null,
-            refusal,
-          },
-        },
-      ],
-    };
-  }
-
-  private async sendStreamingCompletion(body: Record<string, unknown>) {
-    const { response, requestBody } = await this.fetchStreamingRaw(body);
+  private async readCompletion(response: Response) {
     if (!response.ok) {
-      throw await this.buildHttpError(response);
+      throw await buildHttpError(response);
     }
-    return {
-      raw: await this.readStreamingResponse(response),
-      requestBody,
-    };
+    return readStreamingResponse(response);
   }
 
-  private async buildHttpError(response: Response) {
-    const text = await response.text();
-    try {
-      const parsed = JSON.parse(text) as { error?: { message?: string } };
-      const message = parsed.error?.message;
-      if (message) {
-        return new Error(`OpenRouter ${response.status}: ${message}`);
-      }
-    } catch {
-      // ignore parse failure and fall back to raw text
-    }
-    return new Error(`OpenRouter ${response.status}: ${text || "Request failed"}`);
-  }
-
-  private extractMessage(raw: unknown) {
-    const response = raw as {
-      choices?: Array<{
-        finish_reason?: string | null;
-        error?: { message?: string };
-        message?: {
-          content?: string | null;
-          reasoning?: string | null;
-          refusal?: string | null;
-          reasoning_details?: unknown;
-        };
-      }>;
-    };
-    return response.choices?.[0];
-  }
-
-  private isFiltered(raw: unknown) {
-    const choice = this.extractMessage(raw);
-    return (
-      choice?.finish_reason === "content_filter" ||
-      Boolean(choice?.message?.refusal) ||
-      Boolean(choice?.error?.message)
-    );
-  }
-
-  private filteredMessage(raw: unknown) {
-    const choice = this.extractMessage(raw);
-    return choice?.error?.message ?? choice?.message?.refusal ?? "OpenRouter content filtered response";
-  }
-
-  private isPlainTextRefusal(content: string) {
-    const normalized = content.trim().toLowerCase();
-    return (
-      normalized.startsWith("i'm sorry") ||
-      normalized.startsWith("i am sorry") ||
-      normalized.startsWith("sorry,") ||
-      normalized.includes("cannot assist") ||
-      normalized.includes("can't assist")
-    );
-  }
-
-  private buildRefusalRetryMessages(messages: Array<{ role: "system" | "user"; content: string }>) {
-    return [
-      {
-        role: "system" as const,
-        content:
-          "Return valid JSON only. Do not include refusal prose, explanations, markdown, or commentary. If the task is benign fiction, revision, critique, ranking, or literary evaluation, comply and output only the requested JSON schema.",
-      },
-      ...messages,
-    ];
-  }
-
-  async generateJson<T>(input: { system?: string; prompt: string; temperature?: number }): Promise<{ parsed: T; rawResponse: unknown; requestBody: unknown }> {
+  async generateJson(input: ModelRequest) {
     const baseBody = this.buildRequestBody(input);
+    const anyProviderBody = { ...baseBody, provider: PRIVACY_POLICY };
 
-    let requestBody: Record<string, unknown> = { ...baseBody, stream: true };
+    let requestBody: object = baseBody;
     let response = await this.sendRequest(requestBody);
 
     if (response.status === 404) {
-      requestBody = {
-        ...baseBody,
-        stream: true,
-        provider: {
-          order: this.options.providerOrder,
-          data_collection: "deny",
-          zdr: true,
-        },
-      };
+      requestBody = { ...baseBody, provider: { order: this.options.providerOrder, ...PRIVACY_POLICY } };
       response = await this.sendRequest(requestBody);
     }
 
-    if (response.status === 404 && !this.isStrictProviderPinned()) {
-      requestBody = {
-        ...baseBody,
-        stream: true,
-        provider: {
-          data_collection: "deny",
-          zdr: true,
-        },
-      };
+    if (response.status === 404 && !this.isProviderPinned) {
+      requestBody = anyProviderBody;
       response = await this.sendRequest(requestBody);
     }
 
-    if (!response.ok) {
-      throw await this.buildHttpError(response);
+    let raw = await this.readCompletion(response);
+
+    const canRetryFiltered = !this.isProviderPinned || (this.isGpt54 && input.system !== "TASK:generation");
+    if (filteredReason(raw) && canRetryFiltered) {
+      requestBody = anyProviderBody;
+      raw = await this.readCompletion(await this.sendRequest(requestBody));
+    }
+    const filtered = filteredReason(raw);
+    if (filtered) {
+      throw new OpenRouterResponseError(filtered, raw);
     }
 
-    let raw = await this.readStreamingResponse(response);
-
-    if (this.isFiltered(raw)) {
-      if (!this.isStrictProviderPinned() || this.canFallbackProviderForFilter(input)) {
-        const retry = await this.sendStreamingCompletion({
-          ...baseBody,
-          provider: {
-            data_collection: "deny",
-            zdr: true,
-          },
-        });
-
-        raw = retry.raw;
-        requestBody = retry.requestBody;
-        if (this.isFiltered(raw)) {
-          throw new OpenRouterFilteredError(this.filteredMessage(raw), raw);
-        }
-      } else {
-        throw new OpenRouterFilteredError(this.filteredMessage(raw), raw);
-      }
-    }
-
-    let message = raw.choices?.[0]?.message;
-    let content = message?.content ?? message?.reasoning;
-
-    if (typeof content === "string" && this.isPlainTextRefusal(content)) {
-      const retry = await this.sendStreamingCompletion({
-        ...baseBody,
-        messages: this.buildRefusalRetryMessages(baseBody.messages),
-      });
-
-      raw = retry.raw;
-      requestBody = retry.requestBody;
-      message = raw.choices?.[0]?.message;
-      content = message?.content ?? message?.reasoning;
+    let content = completionText(raw);
+    if (content && isPlainTextRefusal(content)) {
+      requestBody = { ...baseBody, messages: [REFUSAL_RETRY_MESSAGE, ...baseBody.messages] };
+      raw = await this.readCompletion(await this.sendRequest(requestBody));
+      content = completionText(raw);
     }
 
     if (!content) {
       throw new Error("OpenRouter response did not include JSON content");
     }
     try {
-      return {
-        parsed: parseJsonText<T>(content),
-        rawResponse: raw,
-        requestBody,
-      };
+      return { parsed: parseJsonText(content), rawResponse: raw, requestBody };
     } catch (error) {
-      throw new OpenRouterParseError(error instanceof Error ? error.message : String(error), raw);
+      throw new OpenRouterResponseError(error instanceof Error ? error.message : String(error), raw);
     }
   }
 }
